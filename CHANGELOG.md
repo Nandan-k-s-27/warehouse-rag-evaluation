@@ -4,6 +4,7 @@ This project follows [Semantic Versioning](https://semver.org). Every release na
 
 ## Unreleased
 
+- The interface is now React and TypeScript behind nginx, in place of Streamlit. The `ui` extra is gone.
 - The local router declines a question that it cannot answer exactly, such as "before March 2026", "Q1 last year" or
   "excluding Pune". Before, it answered with the figure for March 2026, the whole year or Pune.
 - `answers publish-azure` refuses to run on an empty table, which would have emptied the remote index.

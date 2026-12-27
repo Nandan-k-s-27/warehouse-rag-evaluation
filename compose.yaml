@@ -65,12 +65,8 @@ services:
       start_period: 60s
 
   ui:
-    image: warehouse-answers:local
-    command: ["streamlit", "run", "src/answers/ui.py", "--server.address=0.0.0.0", "--server.port=8501"]
-    environment:
-      ANSWERS_API_URL: http://api:8000
-      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
-      HOME: /tmp
+    build: ./web
+    image: warehouse-answers-web:local
     ports: ["127.0.0.1:${UI_PORT:-8501}:8501"]
     restart: unless-stopped
     read_only: true
@@ -80,11 +76,10 @@ services:
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8501/"]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
 
 volumes:
   db:

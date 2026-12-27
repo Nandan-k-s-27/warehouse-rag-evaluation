@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  --line: color-mix(in srgb, currentColor 18%, transparent);
+  --accent: #1d5fd1;
+}
+body { margin: 0; }
+.layout { display: grid; grid-template-columns: 15rem minmax(0, 46rem); gap: 2.5rem; padding: 2rem; }
+aside select { width: 100%; }
+h1 { margin: 0; font-size: 1.75rem; }
+h2 { font-size: 1.15rem; }
+label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+input, select, button { font: inherit; padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 6px; }
+button { background: transparent; color: inherit; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.examples { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+.examples button { border-radius: 999px; font-size: 0.875rem; }
+.ask { display: flex; gap: 0.5rem; }
+.ask input { flex: 1; min-width: 0; }
+.muted { opacity: 0.7; font-size: 0.9rem; }
+.alert { border-left: 4px solid #c77700; padding: 0.5rem 1rem; }
+.text, blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+blockquote { margin: 0.75rem 0; padding-left: 0.75rem; border-left: 3px solid var(--line); }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+summary { cursor: pointer; }
+pre { overflow-x: auto; font-size: 0.85rem; }
+.figures { display: flex; gap: 2.5rem; flex-wrap: wrap; }
+.figures dt { opacity: 0.7; font-size: 0.85rem; }
+.figures dd { margin: 0; font-size: 1.4rem; }
+@media (max-width: 45rem) { .layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1rem; } }
