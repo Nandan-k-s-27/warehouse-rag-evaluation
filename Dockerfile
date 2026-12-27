@@ -6,7 +6,7 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-extras --no-install-project
 
-FROM python:3.12-slim-trixie
+FROM python:3.15-slim-trixie
 RUN useradd --uid 10001 --create-home app && mkdir -p /app/.models && chown app /app/.models
 WORKDIR /app
 # The large layer. It changes only with uv.lock, so a change of the code rebuilds in seconds.
