@@ -53,6 +53,27 @@ _AND_CONNECTOR = re.compile(r"^\s*and\s*$")
 _BETWEEN_PREFIX = re.compile(r"\bbetween\s+(?:the\s+)?$")
 _SINCE_PREFIX = re.compile(r"\bsince\s+(?:the\s+)?$")
 
+# Words that change which days a date means. Without this check "before March 2026" would be read as March 2026.
+_MONTH_WORDS = "|".join(sorted((name for name in MONTHS if name != "may"), key=len, reverse=True))
+_QUALIFIER_BEFORE = re.compile(
+    r"(?:\b(?:before|after|prior to|excluding|except(?: for)?|besides|other than|outside(?: of)?|apart from"
+    r"|not (?:in|for|during|including)|but not|without)"
+    r"|\b(?:early|mid|late)[\s\-]*(?:in)?"
+    r"|\b(?:start|beginning|end|middle|rest|part) of"
+    r"|\b(?:first|last|final) (?:(?:\d+|one|two|three|four|five|six|few) )?(?:days?|weeks?|months?|fortnight) of"
+    r"|\b(?:week|day) \d+ of"
+    r"|\b(?:weekends?|weekdays|(?:mon|tues|wednes|thurs|fri|satur|sun)days) (?:in|of|during)"
+    r"|\bq[1-4](?: of)?|\b(?:first|second|third|fourth) (?:quarter|half)(?: of)?"
+    rf"|\b(?:{_MONTH_WORDS})(?: of)?)"
+    r"(?: the)?\s*$"
+)
+# "until" also joins the two ends of a range, so it only counts in front of the first date.
+_UNTIL_BEFORE = re.compile(r"\b(?:until|till|up to|upto)(?: the)?\s*$")
+_QUALIFIER_AFTER = re.compile(
+    r"^\s*,?\s*(?:onwards?\b|(?:and|or) (?:earlier|later|before|after)\b"
+    r"|(?:excluding|except|without|but not)(?: the)? (?:weekends?|weekdays|first|last|\d))"
+)
+
 Period = tuple[date, date]
 _TokenKind = Literal["range", "day", "month_year", "period", "relative", "bare_month", "year"]
 
@@ -241,11 +262,27 @@ def _extract_tokens(text: str, today: date) -> list[_Token] | None:  # noqa: PLR
     return tokens
 
 
+def _is_qualified(text: str, tokens: list[_Token]) -> bool:
+    for index, token in enumerate(tokens):
+        prefix = text[: token.start_pos]
+        if _QUALIFIER_BEFORE.search(prefix) or (index == 0 and _UNTIL_BEFORE.search(prefix)):
+            return True
+        if _QUALIFIER_AFTER.match(text[token.end_pos :]):
+            return True
+    return False
+
+
+def names_part_of_period(question: str, today: date) -> bool:
+    """True for "before March 2026" or "Q1 last year": a date is named, but the days meant are not that date."""
+    text = re.sub(r"\s+", " ", question.lower())
+    return _is_qualified(text, _extract_tokens(text, today) or [])
+
+
 def parse_period(question: str, today: date) -> Period | None:
     """The one period that a question names. None if there is no period, or if it is not clear which one."""
     text = re.sub(r"\s+", " ", question.lower())
     tokens = _extract_tokens(text, today)
-    if not tokens or len(tokens) > 2:
+    if not tokens or len(tokens) > 2 or _is_qualified(text, tokens):
         return None
 
     tomorrow = today + timedelta(days=1)

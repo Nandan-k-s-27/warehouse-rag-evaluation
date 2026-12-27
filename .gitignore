@@ -9,5 +9,7 @@ coverage.json
 .ruff_cache/
 .pytest_cache/
 .env
+.env.*
+!.env.example
 # Hand grading in progress. Copy a finished file into the folder of its run.
 /grades*.csv

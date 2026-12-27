@@ -2,6 +2,13 @@
 
 This project follows [Semantic Versioning](https://semver.org). Every release names the evaluation run behind it.
 
+## Unreleased
+
+- The local router declines a question that it cannot answer exactly, such as "before March 2026", "Q1 last year" or
+  "excluding Pune". Before, it answered with the figure for March 2026, the whole year or Pune.
+- `answers publish-azure` refuses to run on an empty table, which would have emptied the remote index.
+- `answers ingest` and `publish-azure` print the reason for a failure, and `health` says when there is nothing yet.
+
 ## 0.1.0 (2026-12-23)
 
 First version. Evaluation run: `evaluation/results/20261223T170453Z_v0.1.0`.

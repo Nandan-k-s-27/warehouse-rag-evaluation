@@ -88,14 +88,18 @@ def load_gold() -> None:
 def ingest() -> None:
     """Bring the index in line with the documents. Only changed text is embedded."""
     from answers.factory import build_embedder
+    from answers.ingest import DocumentError, load_documents
     from answers.ingest import ingest as run
-    from answers.ingest import load_documents
+    from answers.models.base import ModelError
 
     settings = _settings()
-    documents = load_documents(settings.corpus_dir)
     try:
+        documents = load_documents(settings.corpus_dir)
         with psycopg.connect(settings.admin_database_url) as connection:
             report = run(connection, documents, build_embedder(settings), settings.chunk_tokens)
+    except (DocumentError, ModelError) as error:
+        console.print(str(error), style="red", markup=False)
+        raise typer.Exit(1) from error
     except psycopg.Error as error:
         console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
         raise typer.Exit(1) from error
@@ -109,11 +113,15 @@ def ingest() -> None:
 def publish_azure() -> None:
     """Copy the chunks and their vectors to Azure AI Search."""
     from answers.retrieval.azure import publish
+    from answers.retrieval.search import SearchError
 
     settings = _settings()
     try:
         with psycopg.connect(settings.admin_database_url) as connection:
             console.print(f"{publish(connection, settings)} chunks published")
+    except SearchError as error:
+        console.print(str(error), style="red", markup=False)
+        raise typer.Exit(1) from error
     except psycopg.Error as error:
         console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
         raise typer.Exit(1) from error
@@ -197,6 +205,9 @@ def health(
     except (psycopg.Error, PoolTimeout) as error:
         console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
         raise typer.Exit(1) from error
+    if not rows:
+        console.print("No questions have been answered yet.")
+        return
     table = Table("", *[str(row[0]) for row in rows])
     for position, name in enumerate(names[1:], 1):
         table.add_row(name, *[str(row[position]) for row in rows])

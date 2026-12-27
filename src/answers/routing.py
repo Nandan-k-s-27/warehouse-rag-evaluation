@@ -21,7 +21,7 @@ from answers.claude import FALLBACK_BETA, ClaudeError, describe
 from answers.costs import claude_cost, largest_cost
 from answers.metrics.catalog import CATALOG, CATEGORIES, CITIES, MetricRequest
 from answers.models.base import Embedder
-from answers.periods import MONTHS, parse_period
+from answers.periods import MONTHS, names_part_of_period, parse_period
 
 log = structlog.get_logger()
 
@@ -106,6 +106,18 @@ _ADJACENT_WORD_RE = re.compile(r"([^\W\d_]+)\s+$")
 _PREP_LOC_RE = re.compile(r"\b(?:in|at)\s+([^\W\d_]+(?:\s+[^\W\d_]+){0,3})(?!\w)")
 _PREP_OTHER_RE = re.compile(r"\b(?:for|from|of)\s+([^\W\d_]+(?:\s+[^\W\d_]+){0,3})(?!\w)")
 _AND_AFTER_CITY_RE = re.compile(r"^\s*,?\s*and\s+([^\W\d_]+(?:\s+[^\W\d_]+){0,3})(?!\w)", re.I)
+
+
+_PLACE_OR_CATEGORY = "|".join(
+    re.escape(name) for name in sorted([*CITY_NAMES, *CATEGORY_NAMES], key=len, reverse=True)
+)
+# A metric can be limited to one city or category, but it cannot leave one out.
+_LEFT_OUT = re.compile(
+    r"\b(?:excluding|except(?: for| in)?|besides|other than|outside(?: of)?|apart from|without|minus"
+    r"|not (?:in|for|from|including)|but not|non)[\s\-]+(?:the )?(?:stores? (?:in|at) )?"
+    rf"(?:{_PLACE_OR_CATEGORY})\b"
+    rf"|\b(?:{_PLACE_OR_CATEGORY}) (?:excluded|not included)\b"
+)
 
 
 def _names(text: str, names: dict[str, str]) -> set[str]:
@@ -243,7 +255,15 @@ class LocalRouter:
     def route(self, question: str, today: date, vector: Callable[[], Vector]) -> Route:
         text = question.lower()
         period = parse_period(question, today)
-        if period is None or ABOUT_A_RULE.search(question):
+        if ABOUT_A_RULE.search(question):
+            return Route("document")
+        if period is None:
+            if self._by_phrase(text) and names_part_of_period(question, today):
+                return Route(
+                    "decline",
+                    message="I can only give a figure for a whole period, such as 'March 2026' or "
+                    "'from March 2026 to May 2026'.",
+                )
             return Route("document")
         metric_name = self._by_phrase(text)
         if metric_name is None:
@@ -251,6 +271,8 @@ class LocalRouter:
             if not math.isfinite(similarity) or not (similarity >= self._similarity):
                 return Route("document")
             metric_name = closest
+        if _LEFT_OUT.search(re.sub(r"\s+", " ", text)):
+            return Route("decline", message="I can filter by one city or category, but I cannot leave one out.")
         cities, city_spans, qualified = _extract_cities(text)
         categories = _names(text, CATEGORY_NAMES)
         if qualified is not None:

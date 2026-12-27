@@ -203,6 +203,8 @@ def publish(connection: psycopg.Connection[Any], settings: Settings) -> int:
         "SELECT chunk_id, source_id, title, body, allowed_roles, valid_from, valid_to, "
         "embedding::text, embedding_model FROM rag.chunk"
     ).fetchall()
+    if not rows:  # publishing nothing would delete every document in the remote index
+        raise SearchError("there is nothing to publish: run `answers ingest` first")
     models = {row[8] for row in rows if len(row) > 8 and row[8]}
     if len({family_of(model) for model in models}) > 1:
         raise SearchError(f"cannot publish mixed embedding families: {', '.join(sorted(models))}")
