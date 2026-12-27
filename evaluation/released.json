@@ -1,0 +1,12 @@
+{
+  "words.hit_at_5": 0.6666666666666666,
+  "words.mrr": 0.5741,
+  "vectors.hit_at_5": 1.0,
+  "vectors.mrr": 0.9167,
+  "hybrid.hit_at_5": 0.9444444444444444,
+  "hybrid.mrr": 0.7366,
+  "hybrid_rerank.hit_at_5": 0.9444444444444444,
+  "hybrid_rerank.mrr": 0.8542,
+  "metrics.exact": 1.0,
+  "routing.documents_kept": 1.0
+}

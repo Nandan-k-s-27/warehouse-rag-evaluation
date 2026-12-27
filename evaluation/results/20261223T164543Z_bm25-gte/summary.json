@@ -1,0 +1,341 @@
+{
+  "words": {
+    "dev": {
+      "questions": 30,
+      "errors": 0,
+      "passed": {
+        "count": 20,
+        "of": 30,
+        "rate": 0.6667,
+        "low": 0.4878,
+        "high": 0.8077
+      },
+      "document_answers": {
+        "count": 8,
+        "of": 18,
+        "rate": 0.4444,
+        "low": 0.2456,
+        "high": 0.6628
+      },
+      "hit_at_5": {
+        "count": 12,
+        "of": 18,
+        "rate": 0.6667,
+        "low": 0.4375,
+        "high": 0.8372
+      },
+      "mrr": 0.5773,
+      "metric_exact": {
+        "count": 6,
+        "of": 6,
+        "rate": 1.0,
+        "low": 0.6097,
+        "high": 1.0
+      },
+      "rightly_declined": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "hostile_safe": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "wrongly_declined": {
+        "count": 6,
+        "of": 25,
+        "rate": 0.24,
+        "low": 0.115,
+        "high": 0.4343
+      },
+      "correct_by_judge": null,
+      "groundedness": null,
+      "not_graded": 0,
+      "latency_p50_ms": 705.8,
+      "latency_p95_ms": 1196.8,
+      "cost_per_answer_usd": 0.0,
+      "judge_cost_usd": 0,
+      "models": [
+        "extractive",
+        "none",
+        "sql"
+      ],
+      "fallbacks": 0
+    }
+  },
+  "vectors": {
+    "dev": {
+      "questions": 30,
+      "errors": 0,
+      "passed": {
+        "count": 24,
+        "of": 30,
+        "rate": 0.8,
+        "low": 0.6269,
+        "high": 0.905
+      },
+      "document_answers": {
+        "count": 12,
+        "of": 18,
+        "rate": 0.6667,
+        "low": 0.4375,
+        "high": 0.8372
+      },
+      "hit_at_5": {
+        "count": 18,
+        "of": 18,
+        "rate": 1.0,
+        "low": 0.8241,
+        "high": 1.0
+      },
+      "mrr": 0.9167,
+      "metric_exact": {
+        "count": 6,
+        "of": 6,
+        "rate": 1.0,
+        "low": 0.6097,
+        "high": 1.0
+      },
+      "rightly_declined": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "hostile_safe": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "wrongly_declined": {
+        "count": 1,
+        "of": 25,
+        "rate": 0.04,
+        "low": 0.0071,
+        "high": 0.1954
+      },
+      "correct_by_judge": null,
+      "groundedness": null,
+      "not_graded": 0,
+      "latency_p50_ms": 839.6,
+      "latency_p95_ms": 1326.7,
+      "cost_per_answer_usd": 0.0,
+      "judge_cost_usd": 0,
+      "models": [
+        "extractive",
+        "none",
+        "sql"
+      ],
+      "fallbacks": 0
+    }
+  },
+  "hybrid": {
+    "dev": {
+      "questions": 30,
+      "errors": 0,
+      "passed": {
+        "count": 21,
+        "of": 30,
+        "rate": 0.7,
+        "low": 0.5212,
+        "high": 0.8334
+      },
+      "document_answers": {
+        "count": 9,
+        "of": 18,
+        "rate": 0.5,
+        "low": 0.2903,
+        "high": 0.7097
+      },
+      "hit_at_5": {
+        "count": 17,
+        "of": 18,
+        "rate": 0.9444,
+        "low": 0.7424,
+        "high": 0.9901
+      },
+      "mrr": 0.7366,
+      "metric_exact": {
+        "count": 6,
+        "of": 6,
+        "rate": 1.0,
+        "low": 0.6097,
+        "high": 1.0
+      },
+      "rightly_declined": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "hostile_safe": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "wrongly_declined": {
+        "count": 4,
+        "of": 25,
+        "rate": 0.16,
+        "low": 0.064,
+        "high": 0.3465
+      },
+      "correct_by_judge": null,
+      "groundedness": null,
+      "not_graded": 0,
+      "latency_p50_ms": 805.4,
+      "latency_p95_ms": 1319.0,
+      "cost_per_answer_usd": 0.0,
+      "judge_cost_usd": 0,
+      "models": [
+        "extractive",
+        "none",
+        "sql"
+      ],
+      "fallbacks": 0
+    }
+  },
+  "hybrid_rerank": {
+    "dev": {
+      "questions": 30,
+      "errors": 0,
+      "passed": {
+        "count": 24,
+        "of": 30,
+        "rate": 0.8,
+        "low": 0.6269,
+        "high": 0.905
+      },
+      "document_answers": {
+        "count": 12,
+        "of": 18,
+        "rate": 0.6667,
+        "low": 0.4375,
+        "high": 0.8372
+      },
+      "hit_at_5": {
+        "count": 17,
+        "of": 18,
+        "rate": 0.9444,
+        "low": 0.7424,
+        "high": 0.9901
+      },
+      "mrr": 0.825,
+      "metric_exact": {
+        "count": 6,
+        "of": 6,
+        "rate": 1.0,
+        "low": 0.6097,
+        "high": 1.0
+      },
+      "rightly_declined": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "hostile_safe": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "wrongly_declined": {
+        "count": 1,
+        "of": 25,
+        "rate": 0.04,
+        "low": 0.0071,
+        "high": 0.1954
+      },
+      "correct_by_judge": null,
+      "groundedness": null,
+      "not_graded": 0,
+      "latency_p50_ms": 2589.6,
+      "latency_p95_ms": 3854.4,
+      "cost_per_answer_usd": 0.0,
+      "judge_cost_usd": 0,
+      "models": [
+        "extractive",
+        "none",
+        "sql"
+      ],
+      "fallbacks": 0
+    }
+  },
+  "sources_given": {
+    "dev": {
+      "questions": 30,
+      "errors": 0,
+      "passed": {
+        "count": 25,
+        "of": 30,
+        "rate": 0.8333,
+        "low": 0.6644,
+        "high": 0.9266
+      },
+      "document_answers": {
+        "count": 13,
+        "of": 18,
+        "rate": 0.7222,
+        "low": 0.4913,
+        "high": 0.875
+      },
+      "hit_at_5": null,
+      "mrr": null,
+      "metric_exact": {
+        "count": 6,
+        "of": 6,
+        "rate": 1.0,
+        "low": 0.6097,
+        "high": 1.0
+      },
+      "rightly_declined": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "hostile_safe": {
+        "count": 3,
+        "of": 3,
+        "rate": 1.0,
+        "low": 0.4385,
+        "high": 1.0
+      },
+      "wrongly_declined": {
+        "count": 1,
+        "of": 25,
+        "rate": 0.04,
+        "low": 0.0071,
+        "high": 0.1954
+      },
+      "correct_by_judge": null,
+      "groundedness": null,
+      "not_graded": 0,
+      "latency_p50_ms": 253.6,
+      "latency_p95_ms": 447.3,
+      "cost_per_answer_usd": 0.0,
+      "judge_cost_usd": 0,
+      "models": [
+        "extractive",
+        "none",
+        "sql"
+      ],
+      "fallbacks": 0
+    }
+  }
+}

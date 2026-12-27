@@ -1,0 +1,75 @@
+# The full evaluation with Claude and the judge. It costs money, so it never runs on a pull request.
+# Set the secret ANTHROPIC_API_KEY, and the variable FULL_EVALUATION to `true` for the weekly run.
+name: evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      split:
+        description: Tune on dev. Use all for a release only.
+        type: choice
+        options: [dev, all]
+        default: dev
+      max_usd:
+        description: Stop when this much is spent
+        default: "5"
+  schedule:
+    - cron: "0 2 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluation
+
+jobs:
+  evaluate:
+    if: github.event_name == 'workflow_dispatch' || vars.FULL_EVALUATION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      db:
+        image: pgvector/pgvector:pg18
+        env: { POSTGRES_DB: answers, POSTGRES_PASSWORD: postgres }
+        ports: ["5440:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d answers" --health-interval 3s --health-retries 20
+    env:
+      UV_LOCKED: "1"
+      ANSWERS_ANSWERER: claude
+      ANSWERS_ROUTER: claude
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync
+      - run: uv run answers setup
+      - name: Evaluate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Through the environment, so that an input is never read as shell code.
+          SPLIT: ${{ inputs.split || 'dev' }}
+          MAX_USD: ${{ inputs.max_usd || '5' }}
+          ANSWERS_DAILY_SPEND_LIMIT_USD: ${{ inputs.max_usd || '5' }}
+        run: |
+          python3 -c '
+          import math, os, re, sys
+          raw = os.environ["MAX_USD"]
+          if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", raw):
+              sys.exit(f"Invalid max_usd: {raw!r}")
+          value = float(raw)
+          if not (math.isfinite(value) and 0 < value <= 50):
+              sys.exit(f"max_usd must be in (0, 50], got {raw!r}")
+          '
+          uv run python -m evaluation.run --split "$SPLIT" --judge --max-usd "$MAX_USD" --label ci
+      - name: Show the tables
+        if: always()
+        run: |
+          for file in evaluation/results/*_ci/summary.md; do
+            if [ -f "$file" ]; then
+              cat "$file" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evaluation-results
+          path: evaluation/results/*_ci/

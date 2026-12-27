@@ -1,0 +1,13 @@
+.venv/
+.models/
+__pycache__/
+*.egg-info/
+dist/
+.coverage*
+coverage.json
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.env
+# Hand grading in progress. Copy a finished file into the folder of its run.
+/grades*.csv

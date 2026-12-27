@@ -1,0 +1,91 @@
+name: warehouse-answers
+
+x-app: &app
+  build: .
+  image: warehouse-answers:local
+  environment: &env
+    ANSWERS_DATABASE_URL: postgresql://answers_app:${APP_PASSWORD:-answers_app}@db:5432/answers
+    # The Gold data ends in December 2026. With a fixed date the examples in the README keep working.
+    ANSWERS_AS_OF: ${ANSWERS_AS_OF:-2026-12-15}
+    ANSWERS_ANSWERER: ${ANSWERS_ANSWERER:-extractive}
+    ANSWERS_ROUTER: ${ANSWERS_ROUTER:-local}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # Demo users for this machine only: the tokens are `demo-staff`, `demo-manager`, `demo-finance` and `demo-hr`.
+    # Create real ones with `answers token`.
+    ANSWERS_API_TOKENS: >-
+      {"b0928309e618c687cb6d92b283753560e5d25cce293b464283b76bd8fa5d065f": {"user": "staff", "roles": ["staff"]},
+      "ae4a180a148c6fa73b885f1715c71b54f9f41980b20a0b3223cbac19b1b172ec": {"user": "manager", "roles": ["staff", "store_manager"]},
+      "f44ad00f9f1c20afbebb9bbe0a81b5f7fa403adea894b62be02977f8febbb2d9": {"user": "finance", "roles": ["staff", "finance"]},
+      "2dcb9a4f23fe6c18ba6ca2aaff5f76b717c64c12ae394662ce8ca005b9344da4": {"user": "people-team", "roles": ["staff", "hr"]}}
+  volumes: ["models:/app/.models"]
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_DB: answers
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports: ["127.0.0.1:${DB_PORT:-5440}:5432"]
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      # TCP, because the first start runs a temporary server that listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d answers"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Creates the tables, loads the data, embeds the documents, downloads the models, and ends. The only app container with the owner password.
+  setup:
+    <<: *app
+    command: ["python", "-m", "answers.cli", "setup"]
+    environment:
+      <<: *env
+      ANSWERS_ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/answers
+      ANSWERS_APP_PASSWORD: ${APP_PASSWORD:-answers_app}
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *app
+    command: ["python", "-m", "answers.cli", "serve", "--host", "0.0.0.0"]
+    volumes: ["models:/app/.models:ro"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  ui:
+    image: warehouse-answers:local
+    command: ["streamlit", "run", "src/answers/ui.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    environment:
+      ANSWERS_API_URL: http://api:8000
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+      HOME: /tmp
+    ports: ["127.0.0.1:${UI_PORT:-8501}:8501"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+volumes:
+  db:
+  models:

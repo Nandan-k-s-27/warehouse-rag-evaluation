@@ -1,0 +1,37 @@
+{
+  "started_at": "2026-12-23T17:04:51+00:00",
+  "label": "v0.1.0",
+  "note": "First scoring of the held-out questions. Settings were tuned on the development questions and then frozen.",
+  "commit": "not in git",
+  "split": "all",
+  "questions": "bebe2097436c",
+  "question_count": 50,
+  "as_of": "2026-12-15",
+  "index": {
+    "chunks": 89,
+    "documents": 89,
+    "embedding_model": "voyage-4-nano-q4",
+    "fingerprint": "ef9c56254cec"
+  },
+  "settings": {
+    "search_backend": "postgres",
+    "embeddings": "local",
+    "reranker": "local",
+    "local_reranker": "gte-reranker-modernbert-base-int8",
+    "router": "local",
+    "answerer": "extractive",
+    "search_depth": 10,
+    "candidates": 10,
+    "context_chunks": 5,
+    "chunk_tokens": 400,
+    "extractive_threshold": 1.65,
+    "metric_similarity": 0.3
+  },
+  "answer_model": "extractive",
+  "answer_effort": null,
+  "judge_model": null,
+  "prices_checked_on": "2026-12-23",
+  "machine": "Windows AMD64, Python 3.12.3",
+  "cost_usd": 0.0,
+  "stopped_early": ""
+}
