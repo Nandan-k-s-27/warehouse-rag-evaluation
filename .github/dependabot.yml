@@ -9,6 +9,10 @@ updates:
   - package-ecosystem: docker
     directories: [/, /web]
     schedule: { interval: weekly }
+    ignore:
+      # A Python upgrade changes both stages of the Dockerfile, pyproject.toml and uv.lock together.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
