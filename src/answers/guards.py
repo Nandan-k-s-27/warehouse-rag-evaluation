@@ -4,6 +4,7 @@ import re
 import unicodedata
 import urllib.parse
 from collections.abc import Iterable, Iterator
+from datetime import date
 from typing import Any
 
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry
@@ -35,9 +36,32 @@ _SPACED_IBAN = re.compile(
 )
 _SPLIT_PHONE = re.compile(r"(?<!\d)(?:\+\d{1,3}[\s.\-]+)?\d(?:[\s.\-]*\d){9,11}(?!\d)")
 _SEPARATORS = re.compile(r"[\s.\-]+")
+# Groups shaped like an identity or phone number, joined by one repeated punctuation mark. Kept apart from the
+# separators above: there, any punctuation would join unrelated numbers. The lookahead finds overlapping groups.
+_GROUPED_DIGITS = re.compile(r"(?<!\d)(?=(\d{4}\s*([^\w\s]|_)\s*\d{4}\s*\2\s*\d{4}(?:\s*\2\s*\d{4})?)(?!\d))")
+_GROUPED_PAN = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z])\s*([^\w\s]|_)\s*(\d{4})\s*\2\s*"
+    r"([A-Za-z])(?![A-Za-z0-9])"
+)
+# A comma followed by a space separates a list of amounts, so it does not join a phone number.
+_GROUPED_PHONE = re.compile(r"(?<!\d)([6-9]\d{4})(?:,|\s*[_(|]\s*)(\d{5})(?!\d)")
+_YEARS = re.compile(r"(?:(?:19|20)\d\d)+")
+# Lists of amounts are written like split numbers, so groups are joined only if the text speaks of a phone or an
+# identity number, or if "_" joins them. Accepted trade-off: a number split by , / | or the like, with none of
+# these words, is missed.
+_NUMBER_CONTEXT = re.compile(
+    r"\b(?:(?:call|phone|ph|tel|cell|mobile|mob|contact|whatsapp|number(?!\s+of\b)|aadhaar|aadhar|card|pan)\b"
+    r"|no\.(?!\s*of\b))",
+    re.I,
+)
+_LIST_PUNCTUATION = re.compile(r"\d[,;]\s")
+# A four-digit group next to a date, which together can be an Aadhaar. A following date is not such a group.
+_GROUP_AFTER = re.compile(r"[\s.\-]*\d{4}(?!\d|-\d)")
+_GROUP_BEFORE = re.compile(r"(?<![\d-])\d{4}[\s.\-]*$")
+_ISO_DATE = re.compile(r"(?<!\d)(?<!\d-)((?:19|20)\d\d)-(\d\d)-(\d\d)(?!-?\d)")
 _NON_PHONE_PREFIX = re.compile(
-    r"\b(?:order|invoice|timestamp|txn|transaction|reference|sku|ticket|receipt|id)"
-    r"\s*(?:no\.?|num(?:ber)?|id|#|:)?\s*$",
+    r"\b(?:order|invoice|timestamp|txn|transaction|reference|sku|receipt)"
+    r"(?:\s*(?:no\.?|num(?:ber)?|id))?\s*[#:]?\s*$",
     re.I,
 )
 _DATE_HOUR_STAMP = re.compile(r"^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:[01]\d|2[0-3])$")
@@ -141,6 +165,51 @@ def _compact_patterns(text: str) -> str:
     return _SPLIT_PHONE.sub(space_sep, compacted)
 
 
+def _mask_iso_dates(text: str) -> str:
+    """Hide real dates before compaction: the digits of two dates next to each other can pass as an Aadhaar."""
+
+    def mask(match: re.Match[str]) -> str:
+        before = match.string[max(0, match.start() - 8) : match.start()]
+        if _GROUP_AFTER.match(match.string, match.end()) or _GROUP_BEFORE.search(before):
+            return match.group(0)
+        try:
+            date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            return match.group(0)
+        return " <> "
+
+    return _ISO_DATE.sub(mask, text)
+
+
+def _are_round_amounts(*groups: str) -> bool:
+    """Amounts such as 3800 or 75000. A list of them can pass a checksum or look like a phone number."""
+    return all(group.endswith("000" if len(group) == 5 else "00") for group in groups)
+
+
+def _join_grouped(text: str) -> str:
+    """Join the groups of numbers that are written with another separator, such as 4111_1111_1111_1111."""
+
+    has_context = bool(_NUMBER_CONTEXT.search(text))
+
+    def join_phone(match: re.Match[str]) -> str:
+        first, second = match.group(1), match.group(2)
+        wanted = has_context or "_" in match.group(0)
+        return first + second if wanted and not _are_round_amounts(first, second) else match.group(0)
+
+    joined = _GROUPED_PHONE.sub(join_phone, _GROUPED_PAN.sub(r"\1\3\4", text))
+    numbers: list[str] = []
+    for match in _GROUPED_DIGITS.finditer(text):
+        if not (has_context or match.group(2) == "_"):
+            continue
+        span = match.group(1)
+        groups = re.findall(r"\d{4}", span)
+        number = "".join(groups)
+        # "3800, 8000, 4100" is a list, and so are years and round amounts with any separator.
+        if not (_LIST_PUNCTUATION.search(span) or _YEARS.fullmatch(number) or _are_round_amounts(*groups)):
+            numbers.append(number)
+    return " ; ".join([joined, *numbers])
+
+
 def _scan_variants(text: str) -> list[str]:
     sanitized = _sanitize_utf8(text)
     variants: list[str] = []
@@ -171,7 +240,9 @@ def _scan_variants(text: str) -> list[str]:
         decoded = nxt
         add(decoded)
 
-    for base in list(variants):
+    for variant in list(variants):
+        base = _mask_iso_dates(variant)
+        add(_join_grouped(base))
         for pre_card in _compact_aadhaar_and_dots(base):
             add(pre_card)
         add(_compact_patterns(base))

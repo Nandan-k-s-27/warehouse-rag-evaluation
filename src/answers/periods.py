@@ -74,6 +74,21 @@ _QUALIFIER_AFTER = re.compile(
     r"|(?:excluding|except|without|but not)(?: the)? (?:weekends?|weekdays|first|last|\d))"
 )
 
+# A word that says something about the date. One that no period has read means the period is not understood.
+_DATE_WORD = re.compile(
+    rf"\b(?:{_MONTH_WORDS}|q[1-4]|[1-4]q|h[12]|[12]h|(?:fy|cy)\d*|ytd|mtd|qtd|to date|fiscal|financial|calendar"
+    r"|quarters?|half|halves|months?|weeks?|years?|days?|fortnight|today|yesterday|tomorrow"
+    r"|same|previous|prior|next|past|compared|(?:19|20)\d\d)\b"
+    r"|(?<!\w)['\u2019]\d\d\b"
+    r"|\bmay\b(?!\s+(?:i|we|you|they|be|not|have)\b)"  # "may I" is a verb, not a month
+)
+# Words that can stand around a date word in a period that was not understood, as in "the last two weeks".
+_DATE_COMPANIONS = frozenset(
+    """last first this current recent coming ago to date few couple several one two three four five six seven eight
+    nine ten eleven twelve""".split()  # noqa: SIM905
+)
+_MONTH_OF = re.compile(r"\bmonth of (?:the )?$")
+
 Period = tuple[date, date]
 _TokenKind = Literal["range", "day", "month_year", "period", "relative", "bare_month", "year"]
 
@@ -272,17 +287,54 @@ def _is_qualified(text: str, tokens: list[_Token]) -> bool:
     return False
 
 
-def names_part_of_period(question: str, today: date) -> bool:
-    """True for "before March 2026" or "Q1 last year": a date is named, but the days meant are not that date."""
+def _outside(text: str, tokens: list[_Token]) -> str:
+    """The text with every period blanked, and "month of" where it introduces one."""
+    buf = list(text)
+    for token in tokens:
+        _mask(buf, token.start_pos, token.end_pos)
+        if token.kind == "month_year" and (lead := _MONTH_OF.search(text[: token.start_pos])):
+            _mask(buf, lead.start(), lead.end())
+    return "".join(buf)
+
+
+def _leaves_a_date_unread(text: str, tokens: list[_Token]) -> bool:
+    """True if a date word, or with a period any number, is outside every period, as in "FY27 Q2"."""
+    rest = _outside(text, tokens)
+    return bool(_DATE_WORD.search(rest) or (tokens and re.search(r"\d", rest)))
+
+
+def text_outside_period(question: str, today: date) -> str:
+    """The question in lower case, without the words that name its period."""
     text = re.sub(r"\s+", " ", question.lower())
-    return _is_qualified(text, _extract_tokens(text, today) or [])
+    return _outside(text, _extract_tokens(text, today) or [])
+
+
+def names_a_period(question: str, today: date) -> bool:
+    """True if some period was read, even one that is not the answer, or a date that does not exist."""
+    text = re.sub(r"\s+", " ", question.lower())
+    return _extract_tokens(text, today) != []
+
+
+def is_date_word(word: str) -> bool:
+    """True if every part of a word can belong to a period. "same" does not count: "on the same day" is a rule."""
+    return all(
+        part.isdigit() or part in _DATE_COMPANIONS or (part != "same" and _DATE_WORD.fullmatch(part) is not None)
+        for part in word.split("-")
+    )
+
+
+def names_part_of_period(question: str, today: date) -> bool:
+    """True for "before March 2026" or "FY27 Q2": a date is named, but it is not clear which days are meant."""
+    text = re.sub(r"\s+", " ", question.lower())
+    named = _extract_tokens(text, today) != [] or _DATE_WORD.search(text) is not None
+    return named and parse_period(question, today) is None
 
 
 def parse_period(question: str, today: date) -> Period | None:
     """The one period that a question names. None if there is no period, or if it is not clear which one."""
     text = re.sub(r"\s+", " ", question.lower())
     tokens = _extract_tokens(text, today)
-    if not tokens or len(tokens) > 2 or _is_qualified(text, tokens):
+    if not tokens or len(tokens) > 2 or _is_qualified(text, tokens) or _leaves_a_date_unread(text, tokens):
         return None
 
     tomorrow = today + timedelta(days=1)
