@@ -25,12 +25,12 @@ words AS (
     SELECT replace(plainto_tsquery('english', %(question)s)::text, ' & ', ' | ')::tsquery AS any_word,
            tsvector_to_array(to_tsvector('english', %(question)s)) AS query_lexemes
 ),
--- Total token occurrences per chunk (capped per lexeme by Postgres tsvector positions) for BM25 length norm.
+-- The length of a chunk for BM25 is its number of distinct lexemes. The released results were measured this way.
+-- Counting every occurrence lowers words.mrr on the development questions: run the gate before changing it.
 doc_lengths AS (
     SELECT v.chunk_id,
            v.search_text,
-           COALESCE((SELECT SUM(cardinality(u.positions))::float8 FROM unnest(v.search_text) AS u), 0.0)
-               AS words_in_chunk
+           length(v.search_text)::float8 AS words_in_chunk
     FROM visible AS v
     WHERE %(use_words)s
 ),
