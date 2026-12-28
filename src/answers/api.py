@@ -7,13 +7,15 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from decimal import Decimal
 from typing import Annotated, Any
 
 import psycopg
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.types.json import Jsonb
@@ -43,6 +45,11 @@ REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 CONTENT_LENGTH_PATTERN = re.compile(r"^[0-9]+$")
 MAX_BODY_BYTES = 16 * 1024
 READYZ_CACHE_TTL_SECONDS = 2.0
+# Questions worked on at once. Well below the 40 threads of the server, which other requests also need.
+MAX_IN_FLIGHT_ASKS = 8
+BUSY_RETRY_AFTER_SECONDS = 5
+# The names in the location of a validation error that are ours. Any other was typed by the caller.
+LOCATION_NAMES = frozenset({"body", "query", "path", "header", "cookie", "question", "source_id"})
 DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
 STRICT_CSP = "default-src 'none'; frame-ancestors 'none'"
 DOCS_CSP = (
@@ -109,12 +116,13 @@ class Health(BaseModel):
     status: str
 
 
-def _settings(request: Request) -> Settings:
+# Async, like current_user: the way to a refused question must not wait for a thread.
+async def _settings(request: Request) -> Settings:
     settings: Settings = request.app.state.settings
     return settings
 
 
-def _service(request: Request) -> AnswerService:
+async def _service(request: Request) -> AnswerService:
     service: AnswerService = request.app.state.service
     return service
 
@@ -143,7 +151,7 @@ def _parse_token_entry(entry: Any) -> User | None:
     return User(raw_user.strip(), frozenset(raw_roles))
 
 
-def current_user(
+async def current_user(
     settings: Annotated[Settings, Depends(_settings)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
@@ -350,7 +358,7 @@ class _ErrorShieldMiddleware:
         try:
             await self._app(scope, receive, send_tracked)
         except Exception as error:
-            log.error("unhandled_error", kind=type(error).__name__)
+            log.error("unhandled_error", **logs.error_fields(error))
             if response_started:
                 raise
             response = JSONResponse({"detail": "Internal server error."}, status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -421,22 +429,32 @@ def _check_backend_ready(
         row = connection.execute("SELECT 1 FROM rag.chunk LIMIT 1").fetchone()
         if row is None:
             raise RuntimeError("rag.chunk is empty")
-    if settings.search_backend == "azure":
-        searcher = getattr(service, "_searcher", None)
-        if searcher is None:
+    searcher = getattr(service, "_searcher", None)
+    checker = getattr(searcher, "check", None)
+    if callable(checker):
+        checker()  # also refuses an index that was embedded with another family of models
+    elif settings.search_backend == "azure":
+        client = getattr(searcher, "_client", None)
+        if client is None:
             raise RuntimeError("azure searcher unavailable")
-        checker = getattr(searcher, "check", None)
-        if callable(checker):
-            checker()
-        else:
-            client = getattr(searcher, "_client", None)
-            if client is None:
-                raise RuntimeError("azure client unavailable")
-            if next(iter(client.search(search_text="*", top=1, select=["chunk_id"])), None) is None:
-                raise RuntimeError("azure index is empty")
+        if next(iter(client.search(search_text="*", top=1, select=["chunk_id"])), None) is None:
+            raise RuntimeError("azure index is empty")
 
 
 def _add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    def invalid(_: Request, error: RequestValidationError) -> JSONResponse:
+        """Without the input: it may not fit in JSON (NaN, a lone surrogate), and it need not come back."""
+        detail = [
+            {
+                "type": item["type"],
+                "msg": item["msg"],
+                "loc": [p if isinstance(p, int) or p in LOCATION_NAMES else "?" for p in item["loc"]],
+            }
+            for item in error.errors()
+        ]
+        return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
     @app.exception_handler(InputRejected)
     def rejected(_: Request, error: InputRejected) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
@@ -457,20 +475,34 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(psycopg.Error)
     @app.exception_handler(PoolTimeout)
     def backend(_: Request, error: Exception) -> JSONResponse:
-        log.error("backend_failed", kind=type(error).__name__)
+        log.error("backend_failed", **logs.error_fields(error))
         detail = "The service is temporarily unavailable. Please try again."
         return JSONResponse({"detail": detail}, status.HTTP_503_SERVICE_UNAVAILABLE, {"Retry-After": "10"})
 
     @app.exception_handler(Exception)
     def unhandled(_: Request, error: Exception) -> JSONResponse:
-        log.error("unhandled_error", kind=type(error).__name__)
+        log.error("unhandled_error", **logs.error_fields(error))
         return JSONResponse({"detail": "Internal server error."}, status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 def _add_routes(app: FastAPI) -> None:
     @app.post("/v1/ask", tags=["answers"])
-    def ask(body: AskRequest, user: CurrentUser, answers: Service, config: SettingsDep) -> AskResponse:
-        return _to_response(answers.ask(body.question, user, config.today()))
+    async def ask(
+        request: Request, body: AskRequest, user: CurrentUser, answers: Service, config: SettingsDep
+    ) -> AskResponse:
+        # Async, so that a question too many is refused without first waiting for a thread.
+        slots: threading.Semaphore = request.app.state.ask_slots
+        if not slots.acquire(blocking=False):
+            log.warning("too_busy")
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The service is busy. Please try again.",
+                {"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+            )
+        try:
+            return _to_response(await run_in_threadpool(answers.ask, body.question, user, config.today()))
+        finally:
+            slots.release()
 
     @app.get("/v1/metrics", tags=["answers"])
     def metrics(user: CurrentUser, answers: Service, config: SettingsDep, pool: PoolDep) -> list[MetricInfo]:
@@ -523,7 +555,7 @@ def _add_routes(app: FastAPI) -> None:
         )
 
     @app.get("/healthz", tags=["operations"])
-    def alive() -> Health:
+    async def alive() -> Health:  # async: answers also when every thread is taken
         return Health(status="ok")
 
     @app.get("/readyz", tags=["operations"])
@@ -557,9 +589,10 @@ def create_app(settings: Settings | None = None, service: AnswerService | None =
         if not settings.api_tokens:
             log.warning("no_api_tokens", hint="every request will be refused; see `answers token`")
         if service is None:
-            with open_pool(settings.database_url) as pool:
+            with ExitStack() as stack:  # closes the pool and the clients
+                pool = stack.enter_context(open_pool(settings.database_url))
                 app.state.pool = pool
-                app.state.service = build_service(settings, pool)
+                app.state.service = build_service(settings, pool, stack=stack)
                 yield
         else:
             app.state.pool = getattr(service, "_pool", None)
@@ -579,6 +612,7 @@ def create_app(settings: Settings | None = None, service: AnswerService | None =
     app.state.pool = None
     app.state.readyz_lock = threading.Lock()
     app.state.readyz_cache = None
+    app.state.ask_slots = threading.BoundedSemaphore(MAX_IN_FLIGHT_ASKS)
 
     # Added inner-to-outer: request ID -> security headers -> error shield -> body size checks.
     app.add_middleware(_BodySizeLimitMiddleware, max_bytes=MAX_BODY_BYTES)
