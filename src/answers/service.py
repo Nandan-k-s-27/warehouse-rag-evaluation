@@ -156,9 +156,10 @@ class AnswerService:
         started = time.perf_counter()
         with work.stage("checks"):
             self._limits.count_request(user.name)
+            # The length limit comes first: the scan of a very long text takes many seconds.
+            cleaned = clean_question(question, self._max_question_chars)
             if self._personal_data.find(question) & IDENTITY_NUMBERS:
                 raise InputRejected("Please remove identity or card numbers from the question.")
-            cleaned = clean_question(question, self._max_question_chars)
             if cleaned != question and self._personal_data.find(cleaned) & IDENTITY_NUMBERS:
                 raise InputRejected("Please remove identity or card numbers from the question.")
             question = cleaned

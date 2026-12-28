@@ -2,8 +2,8 @@
 
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import date
 from typing import Any, Protocol, Self
 from urllib.parse import urlsplit
@@ -41,6 +41,22 @@ class _WritableSearchClient(_SearchClient, Protocol):
     ) -> Sequence[_IndexingResult]: ...
 
     def delete_documents(self, documents: list[dict[Any, Any]], **kwargs: Any) -> Sequence[_IndexingResult]: ...
+
+
+@contextmanager
+def _azure_errors() -> Iterator[None]:
+    """A failure of the service is a `SearchError`. The text of the SDK error stays out: it can hold addresses."""
+    try:
+        from azure.core.exceptions import AzureError
+    except ImportError:  # without the SDK there are no SDK errors
+        yield
+        return
+    try:
+        yield
+    except AzureError as error:
+        status = getattr(error, "status_code", None)
+        detail = f"HTTP {status}, " if status else ""
+        raise SearchError(f"Azure AI Search failed: {detail}{type(error).__name__}") from error
 
 
 def _instant(day: date) -> str:
@@ -140,7 +156,17 @@ def connect(settings: Settings) -> Any:
     from azure.search.documents import SearchClient
 
     endpoint = _validate_endpoint(settings)
-    return SearchClient(endpoint, settings.azure_search_index, _credential(settings))
+    # The defaults wait for minutes, while a question (or the readiness check, which holds a lock) waits for us.
+    # No retry after an HTTP error: the SDK sleeps as long as `Retry-After` asks, and no timeout cuts that short.
+    return SearchClient(
+        endpoint,
+        settings.azure_search_index,
+        _credential(settings),
+        connection_timeout=5,
+        read_timeout=10,
+        retry_total=2,
+        retry_status=0,
+    )
 
 
 def upload_rows(rows: Iterable[tuple[Any, ...]]) -> list[dict[str, Any]]:
@@ -209,7 +235,7 @@ def publish(connection: psycopg.Connection[Any], settings: Settings) -> int:
     if len({family_of(model) for model in models}) > 1:
         raise SearchError(f"cannot publish mixed embedding families: {', '.join(sorted(models))}")
     documents = upload_rows(rows)
-    with ExitStack() as stack:
+    with _azure_errors(), ExitStack() as stack:
         credential = _credential(settings)
         if callable(getattr(credential, "close", None)):
             stack.callback(credential.close)
@@ -243,6 +269,10 @@ class AzureSearcher:
 
     def check(self, *, verify_family: bool = True) -> None:
         """Verify the index is non-empty and, optionally, compatible with this embedding family."""
+        with _azure_errors():
+            self._check(verify_family)
+
+    def _check(self, verify_family: bool) -> None:
         probe = list(self._client.search(search_text="*", select=["chunk_id"], top=1))
         if not probe:
             raise SearchError("the index is empty: run `answers publish-azure`")
@@ -297,15 +327,16 @@ class AzureSearcher:
             if vector is not None and mode != "words"
             else None
         )
-        rows = self._client.search(
-            search_text=question if mode != "vectors" else None,
-            vector_queries=queries,
-            filter=access_filter(roles, as_of),
-            vector_filter_mode="preFilter" if queries else None,
-            select=FIELDS,
-            top=limit,
-        )
-        return [Hit(Chunk(*(row[name] for name in FIELDS)), float(row["@search.score"])) for row in rows]
+        with _azure_errors():  # the rows are fetched while they are read
+            rows = self._client.search(
+                search_text=question if mode != "vectors" else None,
+                vector_queries=queries,
+                filter=access_filter(roles, as_of),
+                vector_filter_mode="preFilter" if queries else None,
+                select=FIELDS,
+                top=limit,
+            )
+            return [Hit(Chunk(*(row[name] for name in FIELDS)), float(row["@search.score"])) for row in rows]
 
     def chunks_of(self, source_ids: Collection[str], roles: Collection[str], as_of: date) -> list[Chunk]:
         if not source_ids:
@@ -316,9 +347,10 @@ class AzureSearcher:
         if not roles:
             return []
         wanted = ",".join(_escape_odata(source_id) for source_id in sorted(source_ids))
-        rows = self._client.search(
-            search_text="*",
-            filter=f"(search.in(source_id, '{wanted}', ',')) and {access_filter(roles, as_of)}",
-            select=FIELDS,
-        )
-        return sorted((Chunk(*(row[name] for name in FIELDS)) for row in rows), key=chunk_sort_key)
+        with _azure_errors():
+            rows = self._client.search(
+                search_text="*",
+                filter=f"(search.in(source_id, '{wanted}', ',')) and {access_filter(roles, as_of)}",
+                select=FIELDS,
+            )
+            return sorted((Chunk(*(row[name] for name in FIELDS)) for row in rows), key=chunk_sort_key)
