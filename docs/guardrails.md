@@ -47,7 +47,7 @@ The model also has no tools, so a document cannot make it do anything.
 ## Privacy
 
 In the local mode no question, document or usage event leaves the machine. ONNX Runtime and Hugging Face send usage
-events by default, and `answers/__init__.py` turns that off; `.streamlit/config.toml` does the same for Streamlit. The
+events by default, and `answers/__init__.py` turns that off; The web interface loads nothing from other sites. The
 only network traffic is the first download of the models. With Claude, Voyage or Azure switched on, questions and the
 passages that were found do go to that service.
 

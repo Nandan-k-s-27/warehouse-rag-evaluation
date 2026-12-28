@@ -36,7 +36,6 @@ dependencies = [
 
 [project.optional-dependencies]
 azure = ["azure-identity>=1.27.1,<2", "azure-search-documents>=12.1.0,<13"]
-ui = ["streamlit>=1.69.0,<2"]
 
 [project.scripts]
 answers = "answers.cli:app"
@@ -67,7 +66,7 @@ explicit_package_bases = true
 namespace_packages = true
 
 [[tool.mypy.overrides]]
-module = ["azure.*", "onnxruntime.*", "presidio_analyzer.*", "spacy.*", "streamlit.*", "testcontainers.*", "tokenizers.*"]
+module = ["azure.*", "onnxruntime.*", "presidio_analyzer.*", "spacy.*", "testcontainers.*", "tokenizers.*"]
 ignore_missing_imports = true
 
 [tool.ruff]
@@ -96,7 +95,6 @@ markers = [
 [tool.coverage.run]
 branch = true
 source = ["answers", "evaluation"]
-omit = ["src/answers/ui.py"]
 
 [tool.coverage.report]
 show_missing = true

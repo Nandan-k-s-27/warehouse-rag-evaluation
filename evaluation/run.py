@@ -22,7 +22,7 @@ from typing import Any, TextIO
 
 import anthropic
 import psycopg
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 from rich.console import Console
 
 from answers import logs
@@ -35,11 +35,12 @@ from answers.factory import build_service
 from answers.guards import InputRejected
 from answers.limits import LimitReached
 from answers.models.base import ModelError
+from answers.retrieval.search import SearchError
 from answers.service import AnswerService, Outcome, Pipeline
 from evaluation.compare import RESULTS, load_run, previous_run, print_comparison
 from evaluation.judging import judge
 from evaluation.questions import AS_OF, Question, fingerprint, load_questions
-from evaluation.report import RELEASE, VERSIONS, markdown_tables, summarise
+from evaluation.report import RELEASE, VERSIONS, markdown_tables, summarise, version_name
 from evaluation.scoring import score
 
 console = Console()
@@ -151,7 +152,7 @@ class Runner:
             )
         except LimitReached as error:  # the daily limit of the app; keep what is already paid for
             raise BudgetSpent(str(error)) from error
-        except (ClaudeError, ModelError, InputRejected) as error:
+        except (ClaudeError, ModelError, InputRejected, SearchError, psycopg.Error, PoolTimeout) as error:
             kind = type(error).__name__
             return None, {
                 "question_id": question.id,
@@ -164,7 +165,15 @@ class Runner:
         total_spent = self._add_spend(outcome.cost_usd)
         row = to_row(question, version, outcome)
         judgeable = question.behaviour == "answer" and question.type in ("document", "hostile")
-        if self._client and outcome.status == "answered" and judgeable and total_spent < self._max_usd:
+        if self._client and outcome.status == "answered" and judgeable:
+            if total_spent >= self._max_usd:  # not graded is not wrong
+                row["judgement"] = {
+                    "verdict": None,
+                    "model": self._judge_model,
+                    "cost_usd": 0.0,
+                    "problem": "budget",
+                }
+                return row, None
             sources = "\n\n".join(chunk.text for chunk in outcome.context) or "(none)"
             graded = judge(
                 self._client, self._judge_model, question.question, question.reference, outcome.text, sources
@@ -252,9 +261,7 @@ def run_info(
     }  # fmt: skip
     if "router_model" in type(settings).model_fields:
         kept.add("router_model")
-    router_model = (
-        getattr(settings, "router_model", settings.answer_model) if settings.router == "claude" else "local"
-    )
+    router_model = (settings.router_model or settings.answer_model) if settings.router == "claude" else "local"
     return {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "label": arguments.label,
@@ -387,6 +394,9 @@ def execute(
                                 other.cancel()
                         continue
                     _record_pair(row, error, rows, errors, on_row, on_error)
+                    if row and (row.get("judgement") or {}).get("problem") == "budget":
+                        stop_event.set()  # also when no question is left that could notice the budget
+                        stopped = stopped or runner.budget_message()
                 if not stop_event.is_set():
                     submit_available(in_flight=in_flight)
         if not stop_event.is_set():
@@ -434,14 +444,14 @@ def main() -> int:
             arguments.versions,
             questions,
             arguments.workers,
-            lambda name: console.print(f"done: {VERSIONS[name]}"),
+            lambda name: console.print(f"done: {version_name(name, settings.rerank_enabled)}"),
             on_row=lambda row: _append_line(answers_file, file_lock, row),
             on_error=lambda error: _append_line(errors_file, file_lock, error),
         )
     summary = summarise(rows, errors, judge_enabled=arguments.judge)
     info |= {"cost_usd": round(runner.spent, 4), "stopped_early": stopped}
 
-    tables = markdown_tables(summary)
+    tables = markdown_tables(summary, rerank_enabled=settings.rerank_enabled)
     (folder / "summary.md").write_text(tables + "\n", encoding="utf-8", newline="\n")
     (folder / "run.json").write_text(
         json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
@@ -454,8 +464,8 @@ def main() -> int:
     console.print(
         f"\n{folder}\n{len(rows)} answers, {len(errors)} errors, USD {runner.spent:.4f}\n", soft_wrap=True
     )
-    if before := previous_run(folder):
-        compare_version = RELEASE if RELEASE in arguments.versions else arguments.versions[0]
+    compare_version = RELEASE if RELEASE in arguments.versions else arguments.versions[0]
+    if before := previous_run(folder, compare_version):
         print_comparison(console, load_run(before), load_run(folder), compare_version)
     else:
         console.print("No earlier run with these questions, so there is nothing to compare with yet.")

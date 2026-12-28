@@ -707,6 +707,12 @@ def test_azure_security_sort_endpoint_publish_and_check(monkeypatch: pytest.Monk
     publish(FakeConn(), az_settings)  # type: ignore[arg-type]
     assert all(kind != "delete" for kind, _ in events)
 
+    events.clear()
+    rows.clear()  # an index that was never ingested must not wipe the remote one
+    with pytest.raises(SearchError, match="nothing to publish"):
+        publish(FakeConn(), az_settings)  # type: ignore[arg-type]
+    assert events == []
+
 
 def test_chunk_sort_key_orders_numerically() -> None:
     chunks = [Chunk(f"x#{i}", "x", "T", "B") for i in (12, 2, 1)]
@@ -770,3 +776,27 @@ def test_settings_defaults_point_at_the_app_role(monkeypatch: pytest.MonkeyPatch
     assert "answers_app" in settings.database_url
     assert settings.today() == TODAY
     assert "answers_app" not in repr(settings.app_password)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Net revenue excluding Pune last quarter?",
+        "Net revenue outside Pune last quarter?",
+        "Net revenue for all cities except Mumbai last month?",
+        "Net revenue other than Electronics last month?",
+        "Net revenue with Pune excluded last month?",
+        "Net revenue before March 2026?",
+    ],
+)
+def test_router_declines_what_the_metrics_cannot_express(router: LocalRouter, question: str) -> None:
+    route = router.route(question, date(2026, 12, 15), lambda: [0.0])
+    assert route.kind == "decline"
+    assert route.request is None
+    assert route.message
+
+
+def test_a_document_that_is_not_utf8_is_an_error(tmp_path: Path) -> None:
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe")
+    with pytest.raises(DocumentError, match="UTF-8"):
+        load_documents(tmp_path)
