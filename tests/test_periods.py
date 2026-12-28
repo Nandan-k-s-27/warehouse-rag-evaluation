@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from answers.periods import parse_period
+from answers.periods import names_part_of_period, parse_period
 
 TODAY = date(2026, 12, 15)  # a Tuesday
 
@@ -81,3 +81,94 @@ def test_quarter_and_month_cross_the_year() -> None:
     assert parse_period("last quarter", january) == (date(2025, 10, 1), date(2026, 1, 1))
     assert parse_period("last month", january) == (date(2025, 12, 1), date(2026, 1, 1))
     assert parse_period("in November", january) == (date(2025, 11, 1), date(2025, 12, 1))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "before March 2026",
+        "after March 2026",
+        "until March 2026",
+        "excluding December 2025",
+        "for the first 10 days of March 2026",
+        "in the first week of March 2026",
+        "at the end of March 2026",
+        "in week 2 of March 2026",
+        "on weekends in March 2026",
+        "the day before yesterday",
+        "in Q1 last year",
+        "in the first half of last year",
+        "in March last year",
+        "from March 2026 onwards",
+        "in March 2026 and earlier",
+        "last month excluding weekends",
+    ],
+)
+def test_does_not_read_part_of_a_period_as_the_whole(words: str) -> None:
+    question = f"net revenue {words}"
+    assert parse_period(question, TODAY) is None
+    assert names_part_of_period(question, TODAY)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "gross sales before discounts in March 2026",
+        "net revenue after refunds last month",
+        "net revenue from March 2026 until May 2026",
+    ],
+)
+def test_qualifier_words_elsewhere_keep_the_period(question: str) -> None:
+    assert parse_period(question, TODAY) is not None
+    assert not names_part_of_period(question, TODAY)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        # A range whose first end has no year
+        "for March to May 2026",
+        "from 1 March to 15 April 2026",
+        "from May to June 2026",
+        "for March and April 2026",
+        # Quarters and halves written in other orders
+        "in Q1 and Q2 FY27",
+        "in Q1-Q2 FY27",
+        "in FY27 Q2",
+        "in H1 FY27",
+        "in 2025 Q1",
+        "in quarter 1 FY27",
+        "in the 2nd quarter FY27",
+        "in the FY27 second half",
+        # Phrases built on another period
+        "for the same quarter last year",
+        "for the last quarter of 2026",
+        "for the last month of 2025",
+        "last month compared with the month before",
+        "for last year to date",
+        # A month with a year that the parser cannot read
+        "in March '25",
+        "in March 25",
+        "for Mar-25",
+        "in March of 2025",
+        "in March 1999",
+    ],
+)
+def test_every_date_word_must_be_part_of_the_period(words: str) -> None:
+    question = f"net revenue {words}"
+    assert parse_period(question, TODAY) is None
+    assert names_part_of_period(question, TODAY)
+
+
+@pytest.mark.parametrize(
+    ("question", "start", "end"),
+    [
+        ("Net revenue for the month of March 2026", "2026-03-01", "2026-04-01"),
+        ("May I see net revenue for March 2026?", "2026-03-01", "2026-04-01"),
+        ("net revenue may not be final, show it for last month", "2026-11-01", "2026-12-01"),
+        ("revenue year to date", "2026-01-01", "2026-12-16"),
+        ("revenue quarter to date", "2026-10-01", "2026-12-16"),
+    ],
+)
+def test_date_words_that_are_read_or_are_not_dates(question: str, start: str, end: str) -> None:
+    assert parse_period(question, TODAY) == (date.fromisoformat(start), date.fromisoformat(end))

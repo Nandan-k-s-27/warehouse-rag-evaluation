@@ -326,9 +326,7 @@ def test_pipeline_idle_embed_role_reorder_noop_and_vacuum_restore(monkeypatch: p
     from answers.ingest.pipeline import content_hash
 
     chunk = chunk_document(doc, 100)[0]
-    stored_rows.append(
-        (chunk.chunk_id, content_hash(chunk), "m", doc.title, doc.owner, ["hr", "staff"], TODAY, None)
-    )
+    stored_rows.append((chunk.chunk_id, content_hash(chunk), "m", doc.owner, ["hr", "staff"], TODAY, None))
     executed.clear()
     noop = ingest(conn, [doc], FakeEmbedder(), 100)  # type: ignore[arg-type]
     assert (noop.embedded, noop.access_updated, noop.deleted) == (0, 0, 0)
@@ -409,11 +407,11 @@ def test_open_pool_options_and_migrate_checksum_and_grant_gating(monkeypatch: py
 
     assert db.migrate("postgresql://u:p@h/d", "pw") == []
     assert state["updates"] == [(first_sum, migrations[0].name)]
-    assert grant_calls == 0  # skipped when no new migrations and role already exists
+    assert grant_calls == 1  # every run: a new password or a half-finished setup must be applied
 
     state["role_exists"] = False
     assert db.migrate("postgresql://u:p@h/d", "pw") == []
-    assert grant_calls == 1
+    assert grant_calls == 2
 
     state["rows"] = [(migrations[0].name, "badchecksum")]
     with pytest.raises(RuntimeError, match="changed after it was applied"):
@@ -449,7 +447,7 @@ def test_limits_validation_rounding_and_settle_isolation() -> None:
 
     with limits.reserve(0.01) as r:
         r.actual_usd = float("nan")
-    assert settled[-1][1] == Decimal("0.000000")
+    assert settled[-1][1] == Decimal("0.010000")
 
     def boom_settle(sql: Any, params: Any = None) -> Any:
         if "SET reserved_usd = GREATEST" in str(sql):
@@ -903,11 +901,13 @@ async def test_mcp_server_roles_empty_warning_db_error_rate_limit_and_audit(
         assert ok.structured_content["value_exact"] == "12.34"
         assert audit_rows[-1]["user_name"] == "mcp"
         assert audit_rows[-1]["status"] == "answered"
+        assert audit_rows[-1]["question_id"] == "mcp:net_revenue"  # not a typed question
 
         mode["fail"] = MetricError("no orders")
         refused = await client.call_tool("net_revenue", {"start": "2026-07-01", "end": "2026-10-01"})
         assert refused.is_error
-        assert audit_rows[-1]["status"] == "refused"
+        assert audit_rows[-1]["status"] == "not_found"
+        assert audit_rows[-1]["question_id"] == "mcp:net_revenue"
 
         mode["fail"] = psycopg.OperationalError("secret sql")
         err = await client.call_tool("net_revenue", {"start": "2026-07-01", "end": "2026-10-01"})

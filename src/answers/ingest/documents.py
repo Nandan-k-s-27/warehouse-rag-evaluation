@@ -76,7 +76,11 @@ def load_documents(folder: Path) -> list[Document]:
             raise DocumentError(f"{path.name}: symlink points outside {folder}")
         if not resolved.is_file():
             raise DocumentError(f"{path.name}: document path is not a readable file")
-        documents.append(parse_document(resolved.read_text(encoding="utf-8"), path.stem))
+        try:
+            text = resolved.read_text(encoding="utf-8")
+        except UnicodeDecodeError as error:
+            raise DocumentError(f"{path.name}: the file is not valid UTF-8") from error
+        documents.append(parse_document(text, path.stem))
     if not documents:
         raise DocumentError(f"no documents in {folder}")
     return documents

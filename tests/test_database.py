@@ -252,6 +252,8 @@ def test_the_vector_index_can_be_used_and_finds_the_same_chunks(
         admin.prepare_threshold = None  # a prepared plan would ignore the settings below
         admin.execute(INDEX_SETTINGS)
         admin.execute("SET LOCAL enable_seqscan = off")  # at this size Postgres may prefer to read everything
+        # Or filter by role first and sort what is left. Only the vector index gives the order without a sort.
+        admin.execute("SET LOCAL enable_sort = off")
 
         def run(question: Question, prefix: str = "") -> list[tuple[Any, ...]]:
             parameters = {

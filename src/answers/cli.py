@@ -10,6 +10,7 @@ import psycopg
 import typer
 from psycopg_pool import PoolTimeout
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from rich.console import Console
 
 from answers import logs
@@ -25,10 +26,29 @@ def _settings() -> Settings:
     try:
         settings = get_settings()
     except ValidationError as error:
-        console.print(f"Invalid settings: {type(error).__name__}", style="red", markup=False)
+        console.print("Invalid settings:", style="red", markup=False)
+        for line in _describe(error):
+            console.print(f"  {line}", style="red", markup=False, highlight=False, soft_wrap=True)
+        raise typer.Exit(1) from error
+    except SettingsError as error:  # a list or a table that is not JSON; the text names the field only
+        console.print(f"Invalid settings: {error}", style="red", markup=False, soft_wrap=True)
         raise typer.Exit(1) from error
     logs.configure(settings.log_level)
     return settings
+
+
+def _describe(error: ValidationError) -> list[str]:
+    """Where and why, never what was typed: a setting can hold a key or a token."""
+    lines = []
+    for item in error.errors(include_url=False, include_input=False, include_context=False):
+        location = [str(part) for part in item["loc"]]
+        if location[:1] == ["api_tokens"] and len(location) > 1:
+            location[1] = "*"  # the key of the table; someone may have typed the token itself there
+        message = item["msg"]
+        if item["type"] == "value_error":  # our own validators end with the value in quotes
+            message = re.sub(r": ['\"].*", "", message, flags=re.DOTALL)
+        lines.append(f"{'.'.join(location) or 'settings'}: {message}")
+    return lines
 
 
 def _validate_roles(roles: list[str]) -> None:
@@ -88,14 +108,18 @@ def load_gold() -> None:
 def ingest() -> None:
     """Bring the index in line with the documents. Only changed text is embedded."""
     from answers.factory import build_embedder
+    from answers.ingest import DocumentError, load_documents
     from answers.ingest import ingest as run
-    from answers.ingest import load_documents
+    from answers.models.base import ModelError
 
     settings = _settings()
-    documents = load_documents(settings.corpus_dir)
     try:
+        documents = load_documents(settings.corpus_dir)
         with psycopg.connect(settings.admin_database_url) as connection:
             report = run(connection, documents, build_embedder(settings), settings.chunk_tokens)
+    except (DocumentError, ModelError) as error:
+        console.print(str(error), style="red", markup=False)
+        raise typer.Exit(1) from error
     except psycopg.Error as error:
         console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
         raise typer.Exit(1) from error
@@ -103,19 +127,30 @@ def ingest() -> None:
         f"{report.documents} documents, {report.chunks} chunks: {report.embedded} embedded, "
         f"{report.access_updated} access changes, {report.deleted} deleted"
     )
+    if settings.search_backend == "azure":
+        # Without this, Azure keeps serving withdrawn documents and old access rules.
+        _publish(settings, "Publishing to Azure AI Search failed; it may still serve old or withdrawn documents. ")
 
 
 @app.command()
 def publish_azure() -> None:
     """Copy the chunks and their vectors to Azure AI Search."""
-    from answers.retrieval.azure import publish
+    _publish(_settings())
 
-    settings = _settings()
+
+def _publish(settings: Settings, failure: str = "") -> None:
+    from answers.retrieval.azure import publish
+    from answers.retrieval.search import SearchError
+
+    advice = " Fix the cause and run `answers publish-azure`." if failure else ""
     try:
         with psycopg.connect(settings.admin_database_url) as connection:
             console.print(f"{publish(connection, settings)} chunks published")
+    except SearchError as error:
+        console.print(f"{failure}{error}.{advice}" if failure else str(error), style="red", markup=False)
+        raise typer.Exit(1) from error
     except psycopg.Error as error:
-        console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
+        console.print(f"{failure}Database error: {type(error).__name__}.{advice}", style="red", markup=False)
         raise typer.Exit(1) from error
 
 
@@ -197,6 +232,9 @@ def health(
     except (psycopg.Error, PoolTimeout) as error:
         console.print(f"Database error: {type(error).__name__}", style="red", markup=False)
         raise typer.Exit(1) from error
+    if not rows:
+        console.print("No questions have been answered yet.")
+        return
     table = Table("", *[str(row[0]) for row in rows])
     for position, name in enumerate(names[1:], 1):
         table.add_row(name, *[str(row[position]) for row in rows])

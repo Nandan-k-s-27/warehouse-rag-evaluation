@@ -18,6 +18,12 @@ VERSIONS = {
 RELEASE = "hybrid_rerank"
 
 
+def version_name(version: str, rerank_enabled: bool = True) -> str:
+    if version == RELEASE and not rerank_enabled:
+        return "Hybrid, reranker off"
+    return VERSIONS[version]
+
+
 def rate(values: Iterable[bool]) -> dict[str, Any] | None:
     listed = list(values)
     if not listed:
@@ -70,12 +76,10 @@ def _summary(rows: list[Row], errors: int, judge_enabled: bool | None = None) ->
         "correct_by_judge": rate(verdict["correct"] == "yes" for verdict in graded),
         "correct_by_judge_all": (
             rate(
-                bool(
-                    row.get("judgement")
-                    and row["judgement"].get("verdict")
-                    and row["judgement"]["verdict"]["correct"] == "yes"
-                )
+                bool(row.get("judgement") and row["judgement"]["verdict"]["correct"] == "yes")
                 for row in judgeable
+                # A judgement without a verdict (budget, API error) says nothing about the answer.
+                if not (row.get("judgement") and not row["judgement"].get("verdict"))
             )
             if (bool(judged) if judge_enabled is None else judge_enabled)
             else None
@@ -130,10 +134,12 @@ def used_columns(summaries: Sequence[Mapping[str, Any]]) -> list[tuple[str, Colu
     return [(name, show) for name, show in COLUMNS if any(show(summary) != "n/a" for summary in summaries)]
 
 
-def markdown_tables(summary: Mapping[str, Any]) -> str:
+def markdown_tables(summary: Mapping[str, Any], *, rerank_enabled: bool = True) -> str:
     parts: list[str] = []
     for split, title in (("dev", "Development questions"), ("heldout", "Held-out questions")):
-        entries = [(VERSIONS[v], splits[split]) for v, splits in summary.items() if split in splits]
+        entries = [
+            (version_name(v, rerank_enabled), splits[split]) for v, splits in summary.items() if split in splits
+        ]
         if not entries:
             continue
         columns = used_columns([entry for _, entry in entries])
