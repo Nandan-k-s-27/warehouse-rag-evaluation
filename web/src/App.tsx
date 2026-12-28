@@ -1,5 +1,5 @@
 // Every value from the API is rendered as a text node. React escapes it, so nothing in a document can become markup.
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 
 import { type Answer, ask, readSource, type Source } from "./api";
 
@@ -28,6 +28,13 @@ export default function App() {
   const [token, setToken] = useState(DEMO_USERS[0].token);
   const [question, setQuestion] = useState("");
   const [state, setState] = useState<State>({ kind: "idle" });
+
+  // An answer belongs to the question that was asked: editing clears it, and no edit is taken while one is on its way.
+  function changeQuestion(next: string) {
+    if (state.kind === "loading" || next === question) return;
+    setQuestion(next);
+    setState({ kind: "idle" });
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -71,7 +78,12 @@ export default function App() {
 
         <div className="examples" role="group" aria-label="Examples">
           {EXAMPLES.map((example) => (
-            <button type="button" key={example} onClick={() => setQuestion(example)}>
+            <button
+              type="button"
+              key={example}
+              disabled={state.kind === "loading"}
+              onClick={() => changeQuestion(example)}
+            >
               {example}
             </button>
           ))}
@@ -80,7 +92,13 @@ export default function App() {
         <form onSubmit={submit}>
           <label htmlFor="question">Your question</label>
           <div className="ask">
-            <input id="question" value={question} maxLength={500} onChange={(e) => setQuestion(e.target.value)} />
+            <input
+              id="question"
+              value={question}
+              maxLength={500}
+              readOnly={state.kind === "loading"}
+              onChange={(event) => changeQuestion(event.target.value)}
+            />
             <button type="submit" className="primary" disabled={state.kind === "loading" || !question.trim()}>
               Ask
             </button>
@@ -150,7 +168,10 @@ function Sources({ sources, token }: { sources: Source[]; token: string }) {
   const load = (sourceId: string) => {
     let pending = cache.get(sourceId);
     if (!pending) {
-      pending = readSource(sourceId, token).catch(() => null);
+      pending = readSource(sourceId, token).catch(() => {
+        cache.delete(sourceId); // a failure is not kept, so opening the source again retries
+        return null;
+      });
       cache.set(sourceId, pending);
     }
     return pending;
@@ -160,12 +181,16 @@ function Sources({ sources, token }: { sources: Source[]; token: string }) {
 
 function SourceItem({ source, load }: { source: Source; load: (id: string) => Promise<string | null> }) {
   const [body, setBody] = useState<string | null>();
+  const wasOpen = useRef(false);
   const isDocument = Boolean(source.chunk_id) && !source.chunk_id.startsWith("metric:");
   return (
     <details
       onToggle={(event) => {
         // Fetched only when opened: a source that nobody reads does not count against the request limit.
-        if (event.currentTarget.open && isDocument && !body) void load(source.chunk_id.split("#")[0]).then(setBody);
+        // One try for each opening, even if a second event reports the same one: a failed try is no longer cached.
+        const opened = event.currentTarget.open && !wasOpen.current;
+        wasOpen.current = event.currentTarget.open;
+        if (opened && isDocument && !body) void load(source.chunk_id.split("#")[0]).then(setBody);
       }}
     >
       <summary>Source: {source.title || "Untitled"}</summary>
