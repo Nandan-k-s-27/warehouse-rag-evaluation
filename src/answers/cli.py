@@ -220,7 +220,7 @@ def health(
             cursor = connection.execute(
                 """
                 SELECT day, answers, declined_percent, unsupported_percent, blocked_percent,
-                       fallback_percent, p50_ms, p95_ms, cost_usd
+                       fallback_percent, p50_ms, p95_ms, cost_usd, error_percent
                 FROM ops.daily_health
                 ORDER BY day DESC
                 LIMIT %s
