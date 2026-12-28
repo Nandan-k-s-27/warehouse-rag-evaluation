@@ -117,5 +117,12 @@ jobs:
           ANSWERS_API_TOKENS='{}' ANSWERS_DAILY_SPEND_LIMIT_USD=1.5 docker compose config --format json \
             | jq -e '.services.api.environment
                      | .ANSWERS_API_TOKENS == "{}" and .ANSWERS_DAILY_SPEND_LIMIT_USD == "1.5"'
+      - name: The public demo exposes only the proxy, and refuses to start without its secrets
+        run: |
+          prod="docker compose -f compose.yaml -f compose.prod.yaml"
+          ! $prod config --quiet 2>/dev/null
+          DEMO_DOMAIN=demo.example.com POSTGRES_PASSWORD=x APP_PASSWORD=y ANTHROPIC_API_KEY=z $prod config --format json \
+            | jq -e '([.services | to_entries[] | select(.value.ports) | .key] == ["proxy"])
+                     and .services.api.environment.ANSWERS_ENABLE_DOCS == "false"'
       - run: docker build -t warehouse-answers:ci .
       - run: docker run --rm --read-only --tmpfs /tmp warehouse-answers:ci python -m answers.cli --help

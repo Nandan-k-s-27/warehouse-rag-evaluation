@@ -70,6 +70,8 @@ docker compose up --build        # the first start downloads about 400 MB of mod
 
 Open <http://localhost:8501> for the interface, or <http://localhost:8000/docs> for the API.
 
+To put it on a public server with HTTPS and spending limits, see [docs/deploy.md](docs/deploy.md).
+
 For development, with [uv](https://docs.astral.sh/uv/) and Docker:
 
 ```bash

@@ -75,6 +75,10 @@ export default function App() {
         <p className="muted">
           Numbers come from SQL. Explanations come from documents. Without a source there is no answer.
         </p>
+        <p className="muted">
+          A demo: the company and its data are made up. Do not type personal information. Your question may be sent to
+          Anthropic's Claude to write the answer.
+        </p>
 
         <div className="examples" role="group" aria-label="Examples">
           {EXAMPLES.map((example) => (
