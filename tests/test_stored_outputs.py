@@ -40,4 +40,6 @@ def test_the_local_models_give_the_stored_outputs() -> None:
         texts = [chunk.text for chunk in chunks[:3]]
         scores = reranker.score(question.question, texts).scores
         for text, score in zip(texts, scores, strict=True):
-            assert score == pytest.approx(stored.scores[key("score", question.question, text)], abs=0.05)
+            # The int8 model differs by about 0.06 between processors. A change in how text is prepared, such as
+            # a dropped title, moves some scores by 0.7 or more.
+            assert score == pytest.approx(stored.scores[key("score", question.question, text)], abs=0.25)
