@@ -16,7 +16,6 @@ import structlog
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field, ValidationError
 
@@ -26,6 +25,7 @@ from answers.db import open_pool
 from answers.limits import LimitReached, Limits
 from answers.metrics import CATALOG, Metric, MetricError, MetricRequest, run_metric
 from answers.metrics.catalog import CATEGORIES, CITIES
+from answers.service import write_answer_log
 
 log = structlog.get_logger()
 ROLE_PATTERN = re.compile(r"^[a-z][a-z_]*$")
@@ -72,20 +72,7 @@ def _record_mcp(
         "latency_ms": {"total": round(elapsed_ms, 1)},
     }
     try:
-        with pool.connection() as connection:
-            connection.execute(
-                """
-                INSERT INTO ops.answer_log (
-                    answer_id, question_id, user_name, roles, route, metric, status,
-                    chunk_ids, model, fallback_used, input_tokens, output_tokens, cost_usd, latency_ms
-                ) VALUES (
-                    %(answer_id)s, %(question_id)s, %(user_name)s, %(roles)s, %(route)s, %(metric)s,
-                    %(status)s, %(chunk_ids)s, %(model)s, %(fallback_used)s, %(input_tokens)s,
-                    %(output_tokens)s, %(cost_usd)s, %(latency_ms)s
-                )
-                """,
-                {**row, "latency_ms": Jsonb(row["latency_ms"])},
-            )
+        write_answer_log(pool, row)
     except (psycopg.Error, PoolTimeout) as error:
         log.error("mcp_audit_log_failed", kind=type(error).__name__, metric=metric_name)
 

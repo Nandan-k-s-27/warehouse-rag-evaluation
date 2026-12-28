@@ -287,3 +287,17 @@ def test_retrieval_is_not_worse_than_the_released_version(database: Settings) ->
 
     released = json.loads(RELEASED.read_text(encoding="utf-8"))
     assert failures(measure(database), released) == []
+
+
+def test_a_failed_request_can_be_logged(admin: psycopg.Connection[Any]) -> None:
+    admin.execute(
+        """
+        INSERT INTO ops.answer_log (answer_id, user_name, roles, route, status, chunk_ids, model,
+                                    fallback_used, input_tokens, output_tokens, cost_usd, latency_ms)
+        VALUES (gen_random_uuid(), 'u', '{staff}', 'document', 'error', '{}', 'none',
+                false, 0, 0, 0, '{"total": 1}')
+        """
+    )
+    row = admin.execute("SELECT max(error_percent) FROM ops.daily_health").fetchone()
+    assert row
+    assert row[0] > 0

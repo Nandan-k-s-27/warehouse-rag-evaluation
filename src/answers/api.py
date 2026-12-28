@@ -16,9 +16,9 @@ import structlog
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -34,7 +34,7 @@ from answers.limits import LimitReached, Limits
 from answers.metrics import CATALOG, MetricRequest
 from answers.models.base import ModelError
 from answers.retrieval.search import SearchError
-from answers.service import AnswerService, Outcome
+from answers.service import AnswerService, Outcome, write_answer_log
 
 log = structlog.get_logger()
 bearer = HTTPBearer(auto_error=False)
@@ -50,7 +50,10 @@ MAX_IN_FLIGHT_ASKS = 8
 BUSY_RETRY_AFTER_SECONDS = 5
 # The names in the location of a validation error that are ours. Any other was typed by the caller.
 LOCATION_NAMES = frozenset({"body", "query", "path", "header", "cookie", "question", "source_id"})
-DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc"})
+DOCS_PATHS = frozenset({"/docs", "/redoc"})
+# Exact versions: the pages of the API docs load these scripts from a CDN, and "@5" could change any day.
+SWAGGER_UI = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0"
+REDOC_JS = "https://cdn.jsdelivr.net/npm/redoc@2.5.4/bundles/redoc.standalone.js"
 STRICT_CSP = "default-src 'none'; frame-ancestors 'none'"
 DOCS_CSP = (
     "default-src 'self' https://cdn.jsdelivr.net; "
@@ -205,9 +208,9 @@ def _count_request(
     pool: ConnectionPool[psycopg.Connection[Any]] | None,
     user: User,
 ) -> None:
-    limits = getattr(answers, "_limits", None)
-    if isinstance(limits, Limits):
-        limits.count_request(user.name)
+    count = getattr(answers, "count_request", None)
+    if callable(count):
+        count(user)
     elif pool is not None:
         Limits(pool, settings.requests_per_minute, settings.daily_spend_limit_usd).count_request(user.name)
 
@@ -241,20 +244,7 @@ def _record_metadata(
     }
     if pool is not None:
         try:
-            with pool.connection() as connection:
-                connection.execute(
-                    """
-                    INSERT INTO ops.answer_log (
-                        answer_id, question_id, user_name, roles, route, metric, status,
-                        chunk_ids, model, fallback_used, input_tokens, output_tokens, cost_usd, latency_ms
-                    ) VALUES (
-                        %(answer_id)s, %(question_id)s, %(user_name)s, %(roles)s, %(route)s, %(metric)s,
-                        %(status)s, %(chunk_ids)s, %(model)s, %(fallback_used)s, %(input_tokens)s,
-                        %(output_tokens)s, %(cost_usd)s, %(latency_ms)s
-                    )
-                    """,
-                    {**row, "latency_ms": Jsonb(row["latency_ms"])},
-                )
+            write_answer_log(pool, row)
         except (psycopg.Error, PoolTimeout) as error:
             log.error("audit_log_failed", kind=type(error).__name__, question_id=question_id)
     log.info("endpoint_accessed", **row)
@@ -419,7 +409,6 @@ class _RequestIDMiddleware:
 
 
 def _check_backend_ready(
-    settings: Settings,
     pool: ConnectionPool[psycopg.Connection[Any]] | None,
     service: AnswerService | None,
 ) -> None:
@@ -429,16 +418,9 @@ def _check_backend_ready(
         row = connection.execute("SELECT 1 FROM rag.chunk LIMIT 1").fetchone()
         if row is None:
             raise RuntimeError("rag.chunk is empty")
-    searcher = getattr(service, "_searcher", None)
-    checker = getattr(searcher, "check", None)
-    if callable(checker):
-        checker()  # also refuses an index that was embedded with another family of models
-    elif settings.search_backend == "azure":
-        client = getattr(searcher, "_client", None)
-        if client is None:
-            raise RuntimeError("azure searcher unavailable")
-        if next(iter(client.search(search_text="*", top=1, select=["chunk_id"])), None) is None:
-            raise RuntimeError("azure index is empty")
+    check = getattr(service, "check_search", None)
+    if callable(check):
+        check()  # also refuses an index that was embedded with another family of models
 
 
 def _add_error_handlers(app: FastAPI) -> None:
@@ -559,7 +541,7 @@ def _add_routes(app: FastAPI) -> None:
         return Health(status="ok")
 
     @app.get("/readyz", tags=["operations"])
-    def ready(request: Request, config: SettingsDep, pool: PoolDep) -> Health:
+    def ready(request: Request, pool: PoolDep) -> Health:
         now = time.monotonic()
         lock: threading.Lock = request.app.state.readyz_lock
         with lock:
@@ -569,7 +551,7 @@ def _add_routes(app: FastAPI) -> None:
                     return Health(status="ok")
                 raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database is not reachable.")
             try:
-                _check_backend_ready(config, pool, getattr(request.app.state, "service", None))
+                _check_backend_ready(pool, getattr(request.app.state, "service", None))
             except Exception as error:
                 log.warning("not_ready", kind=type(error).__name__)
                 request.app.state.readyz_cache = (now, False)
@@ -578,6 +560,21 @@ def _add_routes(app: FastAPI) -> None:
                 ) from error
             request.app.state.readyz_cache = (now, True)
         return Health(status="ok")
+
+
+def _add_docs(app: FastAPI) -> None:
+    @app.get("/docs", include_in_schema=False)
+    async def swagger() -> HTMLResponse:
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title=app.title,
+            swagger_js_url=f"{SWAGGER_UI}/swagger-ui-bundle.js",
+            swagger_css_url=f"{SWAGGER_UI}/swagger-ui.css",
+        )
+
+    @app.get("/redoc", include_in_schema=False)
+    async def redoc() -> HTMLResponse:
+        return get_redoc_html(openapi_url="/openapi.json", title=app.title, redoc_js_url=REDOC_JS)
 
 
 def create_app(settings: Settings | None = None, service: AnswerService | None = None) -> FastAPI:
@@ -604,8 +601,8 @@ def create_app(settings: Settings | None = None, service: AnswerService | None =
         description="Questions about the company, answered from SQL or from documents, always with a source.",
         version="1",
         lifespan=lifespan,
-        docs_url="/docs" if settings.enable_docs else None,
-        redoc_url="/redoc" if settings.enable_docs else None,
+        docs_url=None,
+        redoc_url=None,
         openapi_url="/openapi.json" if settings.enable_docs else None,
     )
     app.state.settings = settings
@@ -621,4 +618,6 @@ def create_app(settings: Settings | None = None, service: AnswerService | None =
     app.add_middleware(_RequestIDMiddleware)
     _add_error_handlers(app)
     _add_routes(app)
+    if settings.enable_docs:
+        _add_docs(app)
     return app

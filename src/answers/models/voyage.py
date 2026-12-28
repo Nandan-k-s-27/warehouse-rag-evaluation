@@ -117,6 +117,8 @@ class VoyageClient:
 
 
 class VoyageEmbedder:
+    is_paid = True
+
     def __init__(self, client: VoyageClient, model: str) -> None:
         self.model = model
         self.family = family_of(model)
@@ -166,6 +168,8 @@ class VoyageEmbedder:
 
 
 class VoyageReranker:
+    is_paid = True
+
     def __init__(self, client: VoyageClient, model: str) -> None:
         self.model = model
         self._client = client
