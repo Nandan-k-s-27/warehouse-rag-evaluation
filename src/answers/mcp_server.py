@@ -57,7 +57,7 @@ def _record_mcp(
 ) -> None:
     row: dict[str, Any] = {
         "answer_id": str(uuid.uuid4()),
-        "question_id": None,
+        "question_id": f"mcp:{metric_name}",  # ops.daily_health counts typed questions only, as for the API
         "user_name": "mcp",
         "roles": sorted(roles),
         "route": "metric",
@@ -109,7 +109,7 @@ def _tool(
         except ValidationError as error:
             raise ToolError("; ".join(item["msg"] for item in error.errors())) from error
         except MetricError as error:
-            _record_mcp(pool, roles, metric.name, "refused", [], (time.perf_counter() - started) * 1000)
+            _record_mcp(pool, roles, metric.name, "not_found", [], (time.perf_counter() - started) * 1000)
             raise ToolError(str(error)) from error
         except (psycopg.Error, PoolTimeout) as error:
             log.error("mcp_db_failed", kind=type(error).__name__, metric=metric.name)

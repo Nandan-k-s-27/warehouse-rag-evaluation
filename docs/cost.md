@@ -41,10 +41,13 @@ about USD 3 to 4.
 
 ## Limits on spending
 
-- Before each paid call the app reserves the largest amount that the call can cost, and replaces it with the real cost
-  afterwards. For an answer that is about USD 0.09. Parallel requests therefore cannot pass the daily limit together.
+- Before each paid call that answers a question, the app reserves the largest amount that the call can cost, and
+  replaces it with the real cost afterwards. With Claude Opus 5.6 that is about USD 0.10 to 0.12 for the answer, and
+  about USD 0.06 more for the router while it runs. Parallel requests therefore cannot pass the daily limit together.
 - `ANSWERS_DAILY_SPEND_LIMIT_USD` (default 5) holds for all copies of the app, because the counter is in the database.
-- `--max-usd` stops an evaluation and keeps the answers that are already paid for.
+- Two kinds of paid call are not under the daily limit: embedding the documents with Voyage during `answers ingest`,
+  and the judge of the evaluation.
+- `--max-usd` stops an evaluation, judge included, and keeps the answers that are already paid for.
 - A model that is not in the price list is counted at the highest price, and a warning is logged.
 
 ## Not used, and why
