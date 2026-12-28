@@ -45,7 +45,7 @@ class Limits:
         pool: ConnectionPool[psycopg.Connection[Any]],
         requests_per_minute: int,
         daily_limit_usd: float,
-        business_tz: str = "UTC",
+        business_tz: str = "Asia/Kolkata",
     ) -> None:
         if not math.isfinite(daily_limit_usd) or daily_limit_usd < 0:
             raise ValueError(f"daily_limit_usd must be finite and non-negative, got {daily_limit_usd!r}")

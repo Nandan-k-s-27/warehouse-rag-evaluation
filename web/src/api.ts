@@ -14,6 +14,8 @@ export type Answer = {
 export class ApiError extends Error {}
 
 const UNREACHABLE = "The API does not answer. Start it with `uv run answers serve`.";
+const TIMEOUT_SECONDS = 90;
+const TIMED_OUT = `The API did not answer within ${TIMEOUT_SECONDS} seconds. Try again.`;
 
 async function request(path: string, token: string, init: RequestInit = {}): Promise<unknown> {
   let response: Response;
@@ -23,17 +25,27 @@ async function request(path: string, token: string, init: RequestInit = {}): Pro
       // The token is the only credential: no cookies, so users never share a session.
       credentials: "omit",
       headers: { ...init.headers, Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(90_000),
+      signal: AbortSignal.timeout(TIMEOUT_SECONDS * 1000),
     });
-  } catch {
-    throw new ApiError(UNREACHABLE);
+  } catch (error) {
+    throw new ApiError(isTimeout(error) ? TIMED_OUT : UNREACHABLE);
   }
-  const body: unknown = await response.json().catch(() => null);
+  // A body that is not JSON is reported by its status. A time limit that ran out while reading it is not.
+  const body: unknown = await response.json().catch((error: unknown) => {
+    if (isTimeout(error)) throw new ApiError(TIMED_OUT);
+    return null;
+  });
   if (!response.ok || !isObject(body)) {
     const detail = isObject(body) ? body.detail : null;
     throw new ApiError(typeof detail === "string" ? detail : `HTTP ${response.status}`);
   }
   return body;
+}
+
+// The only signal on a request is the time limit, so an abort means the same as a timeout.
+function isTimeout(error: unknown): boolean {
+  const name = isObject(error) ? error.name : null;
+  return name === "TimeoutError" || name === "AbortError";
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

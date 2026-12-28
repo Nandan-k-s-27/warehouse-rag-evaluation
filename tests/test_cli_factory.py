@@ -901,11 +901,13 @@ async def test_mcp_server_roles_empty_warning_db_error_rate_limit_and_audit(
         assert ok.structured_content["value_exact"] == "12.34"
         assert audit_rows[-1]["user_name"] == "mcp"
         assert audit_rows[-1]["status"] == "answered"
+        assert audit_rows[-1]["question_id"] == "mcp:net_revenue"  # not a typed question
 
         mode["fail"] = MetricError("no orders")
         refused = await client.call_tool("net_revenue", {"start": "2026-07-01", "end": "2026-10-01"})
         assert refused.is_error
-        assert audit_rows[-1]["status"] == "refused"
+        assert audit_rows[-1]["status"] == "not_found"
+        assert audit_rows[-1]["question_id"] == "mcp:net_revenue"
 
         mode["fail"] = psycopg.OperationalError("secret sql")
         err = await client.call_tool("net_revenue", {"start": "2026-07-01", "end": "2026-10-01"})
