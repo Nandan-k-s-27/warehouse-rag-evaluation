@@ -45,6 +45,14 @@ class TokenEntry(BaseModel):
     user: str
     roles: tuple[str, ...]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _known_names(cls, value: Any) -> Any:
+        # The error for an extra field would name it, and it could be a secret typed in the wrong place.
+        if isinstance(value, dict) and not value.keys() <= cls.model_fields.keys():
+            raise ValueError("a token entry has only 'user' and 'roles'")
+        return value
+
     @field_validator("user")
     @classmethod
     def _non_empty_user(cls, value: str) -> str:
@@ -60,12 +68,18 @@ class TokenEntry(BaseModel):
             raise ValueError("token roles must not be empty")
         for role in value:
             if not ROLE_PATTERN.fullmatch(role):
-                raise ValueError(f"invalid role name: {role!r}")
+                raise ValueError("invalid role name")
         return value
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="ANSWERS_", env_file=".env", extra="ignore")
+    # A setting can hold a key or a token, so an error never repeats what was typed.
+    model_config = SettingsConfigDict(
+        env_prefix="ANSWERS_",
+        env_file=".env",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
     # The app signs in with a role that can read and write its own log, and nothing else.
     database_url: str = "postgresql://answers_app:answers_app@localhost:5440/answers"
@@ -112,18 +126,29 @@ class Settings(BaseSettings):
     # The local router accepts a metric by meaning above this similarity. Tuned the same way.
     metric_similarity: float = Field(default=0.30, ge=-1.0, le=1.0, allow_inf_nan=False)
 
-    max_question_chars: int = Field(default=500, ge=1, le=10000)
+    max_question_chars: int = Field(default=500, ge=1, le=4000)
     requests_per_minute: int = Field(default=30, ge=1, le=10000)
     daily_spend_limit_usd: float = Field(default=5.0, ge=0, allow_inf_nan=False)
 
     # "Today" for questions such as "last quarter", and the timezone for day boundaries.
     as_of: date | None = None
-    business_tz: str = "UTC"
+    business_tz: str = "Asia/Kolkata"
     enable_docs: bool = True
     # JSON: {"<sha256 of the token>": {"user": "...", "roles": ["staff"]}}
     api_tokens: dict[str, TokenEntry] = Field(default_factory=dict)
     mcp_roles: list[str] = Field(default_factory=lambda: ["staff"])
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Docker Compose passes a line such as NAME= on as an empty value. Only for these two does that mean unset:
+    # an empty password, for one, must stay empty, so that `migrate` refuses it and does not set the default.
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_as_unset(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for name in ("extractive_threshold", "azure_search_endpoint"):
+                if data.get(name) == "":
+                    del data[name]
+        return data
 
     @field_validator("business_tz")
     @classmethod
@@ -131,7 +156,7 @@ class Settings(BaseSettings):
         try:
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as error:
-            raise ValueError(f"unknown timezone: {value!r}") from error
+            raise ValueError("unknown timezone") from error
         return value
 
     @field_validator("azure_search_endpoint")
@@ -146,11 +171,12 @@ class Settings(BaseSettings):
             return value
         raise ValueError("azure_search_endpoint must use https:// (http:// is allowed only for loopback)")
 
-    @field_validator("api_tokens")
+    # Before the entries are checked: their errors name the key, which could be a token typed by mistake.
+    @field_validator("api_tokens", mode="before")
     @classmethod
-    def _valid_token_keys(cls, value: dict[str, TokenEntry]) -> dict[str, TokenEntry]:
-        for digest in value:
-            if not TOKEN_HASH_PATTERN.fullmatch(digest):
+    def _valid_token_keys(cls, value: Any) -> Any:
+        for digest in value if isinstance(value, dict) else ():
+            if not TOKEN_HASH_PATTERN.fullmatch(str(digest)):
                 raise ValueError("api_tokens keys must be 64 lowercase hexadecimal SHA-256 characters")
         return value
 
@@ -161,7 +187,7 @@ class Settings(BaseSettings):
             logging.getLogger(__name__).warning("mcp_roles is empty; the MCP server will expose no metrics")
         for role in value:
             if not ROLE_PATTERN.fullmatch(role):
-                raise ValueError(f"invalid role name: {role!r}")
+                raise ValueError("invalid role name")
         return value
 
     @model_validator(mode="after")

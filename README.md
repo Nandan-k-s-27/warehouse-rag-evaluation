@@ -82,6 +82,16 @@ uv run pytest -m "not integration"
 uv run pytest -m integration     # starts its own Postgres
 ```
 
+The web interface is React and TypeScript, built with Vite and served by nginx. To work on it, with Node 22 and the API
+running (`uv run answers serve`):
+
+```bash
+cd web
+npm ci
+npm run dev                      # http://localhost:8501
+npm test
+```
+
 **A demo in three minutes**
 
 1. Ask "Net revenue in Pune last quarter?" and open "The SQL behind this number".
@@ -176,7 +186,8 @@ for each stage and an estimate of the cost with Claude are in [docs/cost.md](doc
 ```text
 corpus/       89 documents with owner, roles and dates. One of them contains a planted attack.
 gold/         a small star schema and its generator
-src/answers/  the service, API, interface, MCP server and command line
+src/answers/  the service, API, MCP server and command line
+web/          the interface: React, TypeScript, Vite, nginx
 evaluation/   questions, runner, scoring, comparison, CI gate, calibration, results
 docs/         evaluation, guardrails, cost
 ```

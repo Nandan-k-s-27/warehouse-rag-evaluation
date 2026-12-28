@@ -3,20 +3,52 @@ name: warehouse-answers
 x-app: &app
   build: .
   image: warehouse-answers:local
+  # The settings of .env.example, from the shell or .env. The defaults are those of the app, so that an empty
+  # value does no harm. A key without a value is passed on only when it is set. Paths and database addresses
+  # belong to the containers and are not taken from .env.
   environment: &env
     ANSWERS_DATABASE_URL: postgresql://answers_app:${APP_PASSWORD:-answers_app}@db:5432/answers
     # The Gold data ends in December 2026. With a fixed date the examples in the README keep working.
     ANSWERS_AS_OF: ${ANSWERS_AS_OF:-2026-12-15}
     ANSWERS_ANSWERER: ${ANSWERS_ANSWERER:-extractive}
     ANSWERS_ROUTER: ${ANSWERS_ROUTER:-local}
+    ANSWERS_ANSWER_MODEL: ${ANSWERS_ANSWER_MODEL:-claude-opus-5-6}
+    ANSWERS_ANSWER_EFFORT: ${ANSWERS_ANSWER_EFFORT:-low}
+    ANSWERS_ROUTER_MODEL:
+    ANSWERS_JUDGE_MODEL: ${ANSWERS_JUDGE_MODEL:-claude-sonnet-5-6}
+    ANSWERS_MAX_OUTPUT_TOKENS: ${ANSWERS_MAX_OUTPUT_TOKENS:-4000}
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ANSWERS_EMBEDDINGS: ${ANSWERS_EMBEDDINGS:-local}
+    ANSWERS_RERANKER: ${ANSWERS_RERANKER:-local}
+    ANSWERS_RERANK_ENABLED: ${ANSWERS_RERANK_ENABLED:-true}
+    ANSWERS_LOCAL_RERANKER: ${ANSWERS_LOCAL_RERANKER:-gte-reranker-modernbert-base-int8}
+    ANSWERS_VOYAGE_API_KEY:
+    ANSWERS_VOYAGE_EMBEDDING_MODEL: ${ANSWERS_VOYAGE_EMBEDDING_MODEL:-voyage-4-lite}
+    ANSWERS_VOYAGE_RERANK_MODEL: ${ANSWERS_VOYAGE_RERANK_MODEL:-rerank-3-lite}
+    ANSWERS_SEARCH_BACKEND: ${ANSWERS_SEARCH_BACKEND:-postgres}
+    ANSWERS_AZURE_SEARCH_ENDPOINT:
+    ANSWERS_AZURE_SEARCH_INDEX: ${ANSWERS_AZURE_SEARCH_INDEX:-answers-chunks}
+    ANSWERS_AZURE_SEARCH_API_KEY:
+    ANSWERS_SEARCH_DEPTH: ${ANSWERS_SEARCH_DEPTH:-10}
+    ANSWERS_CANDIDATES: ${ANSWERS_CANDIDATES:-10}
+    ANSWERS_CONTEXT_CHUNKS: ${ANSWERS_CONTEXT_CHUNKS:-5}
+    ANSWERS_CHUNK_TOKENS: ${ANSWERS_CHUNK_TOKENS:-400}
+    ANSWERS_EXTRACTIVE_THRESHOLD:
+    ANSWERS_METRIC_SIMILARITY: ${ANSWERS_METRIC_SIMILARITY:-0.30}
+    ANSWERS_MAX_QUESTION_CHARS: ${ANSWERS_MAX_QUESTION_CHARS:-500}
+    ANSWERS_DAILY_SPEND_LIMIT_USD: ${ANSWERS_DAILY_SPEND_LIMIT_USD:-5}
+    ANSWERS_REQUESTS_PER_MINUTE: ${ANSWERS_REQUESTS_PER_MINUTE:-30}
+    ANSWERS_ENABLE_DOCS: ${ANSWERS_ENABLE_DOCS:-true}
+    ANSWERS_LOG_LEVEL: ${ANSWERS_LOG_LEVEL:-INFO}
+    ANSWERS_BUSINESS_TZ: ${ANSWERS_BUSINESS_TZ:-Asia/Kolkata}
+    ANSWERS_MCP_ROLES: ${ANSWERS_MCP_ROLES:-["staff"]}
     # Demo users for this machine only: the tokens are `demo-staff`, `demo-manager`, `demo-finance` and `demo-hr`.
-    # Create real ones with `answers token`.
+    # Create real ones with `answers token` and set ANSWERS_API_TOKENS, which replaces all four.
     ANSWERS_API_TOKENS: >-
-      {"b0928309e618c687cb6d92b283753560e5d25cce293b464283b76bd8fa5d065f": {"user": "staff", "roles": ["staff"]},
+      ${ANSWERS_API_TOKENS:-{"b0928309e618c687cb6d92b283753560e5d25cce293b464283b76bd8fa5d065f": {"user": "staff", "roles": ["staff"]},
       "ae4a180a148c6fa73b885f1715c71b54f9f41980b20a0b3223cbac19b1b172ec": {"user": "manager", "roles": ["staff", "store_manager"]},
       "f44ad00f9f1c20afbebb9bbe0a81b5f7fa403adea894b62be02977f8febbb2d9": {"user": "finance", "roles": ["staff", "finance"]},
-      "2dcb9a4f23fe6c18ba6ca2aaff5f76b717c64c12ae394662ce8ca005b9344da4": {"user": "people-team", "roles": ["staff", "hr"]}}
+      "2dcb9a4f23fe6c18ba6ca2aaff5f76b717c64c12ae394662ce8ca005b9344da4": {"user": "people-team", "roles": ["staff", "hr"]}}}
   volumes: ["models:/app/.models"]
   read_only: true
   tmpfs: ["/tmp"]
@@ -65,12 +97,8 @@ services:
       start_period: 60s
 
   ui:
-    image: warehouse-answers:local
-    command: ["streamlit", "run", "src/answers/ui.py", "--server.address=0.0.0.0", "--server.port=8501"]
-    environment:
-      ANSWERS_API_URL: http://api:8000
-      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
-      HOME: /tmp
+    build: ./web
+    image: warehouse-answers-web:local
     ports: ["127.0.0.1:${UI_PORT:-8501}:8501"]
     restart: unless-stopped
     read_only: true
@@ -80,11 +108,10 @@ services:
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8501/"]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 30s
 
 volumes:
   db:

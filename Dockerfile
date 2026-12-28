@@ -11,7 +11,6 @@ RUN useradd --uid 10001 --create-home app && mkdir -p /app/.models && chown app 
 WORKDIR /app
 # The large layer. It changes only with uv.lock, so a change of the code rebuilds in seconds.
 COPY --from=dependencies /app/.venv .venv
-COPY .streamlit .streamlit
 COPY gold gold
 COPY corpus corpus
 COPY src src
