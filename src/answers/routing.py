@@ -20,7 +20,7 @@ from pydantic import BaseModel, ValidationError
 from answers.claude import FALLBACK_BETA, ClaudeError, describe
 from answers.costs import claude_cost, largest_cost
 from answers.metrics.catalog import CATALOG, CATEGORIES, CITIES, Metric, MetricRequest
-from answers.models.base import Embedder
+from answers.models.base import Embedded, Embedder
 from answers.periods import (
     is_date_word,
     names_a_period,
@@ -100,7 +100,21 @@ _UNIT_WORDS = {
     "count": {"number", "count"},
 }
 # "in-store" is one word, and not "in" and "store". A currency sign asks for another currency, so it is a word too.
-_WORD = re.compile(r"[$\u20ac\u00a3\u00a5]|[^\W_]+(?:-[^\W_]+)*")
+# "/ store" asks for a figure per store.
+_WORD = re.compile(
+    r"[$\u20ac\u00a3\u00a5]"
+    r"|/(?=\s*(?:stores?|shops?|city|cities|orders?|customers?|units?|days?|weeks?|months?)\b)"
+    r"|[^\W_]+(?:-[^\W_]+)*"
+)
+# A dash that starts a word excludes it, as in "(-Pune)".
+_MINUS = re.compile(r"(?<![^\s(\[])-(?=[^\W\d_])")
+# "Is it refunded today?" asks about one case, not for a total.
+_ABOUT_ONE_CASE = re.compile(r"^\s*(?:is|does|has|can|should) it\b")
+# Words that ask what is still to come. The metrics hold only what has happened.
+_FORECAST = re.compile(
+    r"\bwill (?:we|they|it)\b|\b(?:will|shall) (?!you\b)(?:\S+ ){0,3}?(?:be|reach|hit|make|total|sell|earn)\b"
+    r"|\bgoing to\b"
+)
 # Politeness that is safe only as a whole phrase: "up", "out" and "report" alone can change what is asked.
 _POLITE = (
     r"\bi['\u2019][dm]\b", r"\btrying to\b", r"\bfind out\b", r"\bpull up\b", r"\blooking(?: like)?\b",
@@ -129,6 +143,23 @@ def _names(text: str, names: dict[str, str]) -> set[str]:
     return {value for name, value in names.items() if re.search(rf"\b{re.escape(name)}\b", text)}
 
 
+def _measures(text: str) -> set[str]:
+    """The metrics whose phrases the text names. A phrase inside a longer one does not count."""
+    found = [
+        (match.start(), match.end(), metric.name)
+        for metric in CATALOG.values()
+        for phrase in metric.phrases
+        for match in re.finditer(rf"\b{re.escape(phrase)}\b", text)
+    ]
+    taken: list[tuple[int, int]] = []
+    names: set[str] = set()
+    for start, end, name in sorted(found, key=lambda item: item[0] - item[1]):
+        if all(end <= low or start >= high for low, high in taken):
+            taken.append((start, end))
+            names.add(name)
+    return names
+
+
 def _unused_words(text: str, metric: Metric) -> list[str]:
     """The words of `text` that a figure for `metric` would ignore. `text` no longer holds the period."""
     patterns = [rf"\b{re.escape(name)}\b" for name in (*metric.phrases, *CITY_NAMES, *CATEGORY_NAMES)]
@@ -145,7 +176,8 @@ def _unused_words(text: str, metric: Metric) -> list[str]:
     allowed = _FILLER | _METRIC_WORDS[metric.name] | _UNIT_WORDS[metric.unit]
     if metric.unit != "count":
         allowed -= {"many"}  # "how many refunds" counts them, and the metric is an amount
-    return list(dict.fromkeys(word for word in _WORD.findall("".join(buf)) if word not in allowed))
+    words = _WORD.findall("".join(buf)) + _MINUS.findall(text)  # the word after the dash may be blanked
+    return list(dict.fromkeys(word for word in words if word not in allowed))
 
 
 class LocalRouter:
@@ -161,12 +193,14 @@ class LocalRouter:
     def is_warm(self) -> bool:
         return self._metric_vectors is not None
 
-    def warm(self) -> None:
+    def warm(self, embed: Callable[[list[str]], Embedded] | None = None) -> None:
+        """`embed` lets a caller account for the cost of a paid model."""
         if self._metric_vectors is not None:
             return
         with self._lock:
             if self._metric_vectors is None:
-                embedded = self._embedder.embed_documents([metric.summary for metric in CATALOG.values()])
+                embed = embed or self._embedder.embed_documents
+                embedded = embed([metric.summary for metric in CATALOG.values()])
                 vectors = np.asarray(embedded.vectors, dtype=np.float32)
                 if not np.all(np.isfinite(vectors)):
                     raise ValueError("metric vectors contain non-finite values")
@@ -207,7 +241,7 @@ class LocalRouter:
     def route(self, question: str, today: date, vector: Callable[[], Vector]) -> Route:
         text = re.sub(r"\s+", " ", question.lower())
         period = parse_period(question, today)
-        if ABOUT_A_RULE.search(question):
+        if ABOUT_A_RULE.search(question) or _ABOUT_ONE_CASE.search(text):
             return Route("document")
         yes_no = _YES_NO.search(text) is not None
         if period is None:
@@ -234,6 +268,10 @@ class LocalRouter:
             yes_no and unused
         ):
             return Route("document")
+        if len(_measures(rest)) > 1:
+            return Route("decline", message="Please ask for one figure at a time.")
+        if period[1] > today and _FORECAST.search(text):
+            return Route("decline", message="I can only report recorded figures, not forecasts.")
         cities = _names(text, CITY_NAMES)
         categories = _names(text, CATEGORY_NAMES)
         if len(cities) > 1 or len(categories) > 1:

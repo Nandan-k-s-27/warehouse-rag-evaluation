@@ -39,6 +39,12 @@ _SEPARATORS = re.compile(r"[\s.\-]+")
 # Groups shaped like an identity or phone number, joined by one repeated punctuation mark. Kept apart from the
 # separators above: there, any punctuation would join unrelated numbers. The lookahead finds overlapping groups.
 _GROUPED_DIGITS = re.compile(r"(?<!\d)(?=(\d{4}\s*([^\w\s]|_)\s*\d{4}\s*\2\s*\d{4}(?:\s*\2\s*\d{4})?)(?!\d))")
+# The same with different marks between the groups. Only used where the text speaks of a number.
+_MIXED_DIGITS = re.compile(
+    r"(?<!\d)(?=(\d{4}\s*(?:[^\w\s]|_)\s*\d{4}\s*(?:[^\w\s]|_)\s*\d{4}(?:\s*(?:[^\w\s]|_)\s*\d{4})?)(?!\d))"
+)
+# American Express cards are written as 4, 6 and 5 digits.
+_GROUPED_AMEX = re.compile(r"(?<!\d)(3[47]\d\d)\s*([^\w\s]|_)\s*(\d{6})\s*\2\s*(\d{5})(?!\d)")
 _GROUPED_PAN = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z])\s*([^\w\s]|_)\s*(\d{4})\s*\2\s*"
     r"([A-Za-z])(?![A-Za-z0-9])"
@@ -79,13 +85,17 @@ class InputRejected(Exception):
     """The question breaks a rule. The message is safe to show to the user."""
 
 
+_MAX_WORDS_KEPT = 100_000
+
+
 class _NoModelEngine(NlpEngine):
     """Presidio normally loads a language model to find names. Every check here is a pattern or a checksum."""
 
     def __init__(self) -> None:
         import spacy
 
-        self._nlp = spacy.blank("en")
+        self._blank = spacy.blank
+        self._nlp = self._blank("en")
 
     def load(self) -> None: ...
 
@@ -93,6 +103,9 @@ class _NoModelEngine(NlpEngine):
         return True
 
     def process_text(self, text: str, language: str) -> NlpArtifacts:
+        # spaCy keeps every new word for ever, so a long-running server starts again now and then.
+        if len(self._nlp.vocab.strings) > _MAX_WORDS_KEPT:
+            self._nlp = self._blank("en")
         tokens = self._nlp(text)
         return NlpArtifacts(
             entities=[],
@@ -197,10 +210,12 @@ def _join_grouped(text: str) -> str:
         return first + second if wanted and not _are_round_amounts(first, second) else match.group(0)
 
     joined = _GROUPED_PHONE.sub(join_phone, _GROUPED_PAN.sub(r"\1\3\4", text))
+    joined = _GROUPED_AMEX.sub(r"\1\3\4", joined)
     numbers: list[str] = []
-    for match in _GROUPED_DIGITS.finditer(text):
-        if not (has_context or match.group(2) == "_"):
-            continue
+    matches = [m for m in _GROUPED_DIGITS.finditer(text) if has_context or m.group(2) == "_"]
+    if has_context:
+        matches += _MIXED_DIGITS.finditer(text)
+    for match in matches:
         span = match.group(1)
         groups = re.findall(r"\d{4}", span)
         number = "".join(groups)

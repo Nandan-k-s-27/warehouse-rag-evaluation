@@ -51,6 +51,7 @@ _COMPARE_WORD = re.compile(r"\b(?:vs\.?|versus|compare|compared|comparing)\b")
 _RANGE_CONNECTOR = re.compile(rf"^\s*(?:to|through|until|till|[{_DASH}])\s*$")
 _AND_CONNECTOR = re.compile(r"^\s*and\s*$")
 _BETWEEN_PREFIX = re.compile(r"\bbetween\s+(?:the\s+)?$")
+_FROM_PREFIX = re.compile(r"\bfrom\s+(?:the\s+)?$")
 _SINCE_PREFIX = re.compile(r"\bsince\s+(?:the\s+)?$")
 
 # Words that change which days a date means. Without this check "before March 2026" would be read as March 2026.
@@ -340,6 +341,9 @@ def parse_period(question: str, today: date) -> Period | None:
     tomorrow = today + timedelta(days=1)
     if len(tokens) == 1:
         token = tokens[0]
+        # "from March 2026" may mean that month or everything since, so it is not guessed.
+        if token.kind in ("day", "month_year", "bare_month") and _FROM_PREFIX.search(text[: token.start_pos]):
+            return None
         if token.kind != "range" and _SINCE_PREFIX.search(text[: token.start_pos]):
             return (token.period[0], tomorrow) if token.period[0] <= today else None
         return token.period

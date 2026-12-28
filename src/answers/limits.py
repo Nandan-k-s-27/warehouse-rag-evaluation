@@ -9,6 +9,8 @@ from decimal import ROUND_CEILING, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import anthropic
+import httpx2 as httpx
 import psycopg
 import structlog
 from psycopg_pool import ConnectionPool
@@ -22,6 +24,15 @@ def _round_up_usd(amount: float) -> Decimal:
     if not math.isfinite(amount) or amount < 0:
         raise ValueError(f"USD amount must be finite and non-negative, got {amount!r}")
     return Decimal(str(amount)).quantize(_MICRO_USD, rounding=ROUND_CEILING)
+
+
+def _may_have_been_billed(error: BaseException | None) -> bool:
+    """True if the request may have reached a model before we stopped waiting for the reply."""
+    while error is not None:
+        if isinstance(error, anthropic.APITimeoutError | httpx.ReadTimeout):
+            return True
+        error = error.__cause__
+    return False
 
 
 class LimitReached(Exception):
@@ -111,6 +122,10 @@ class Limits:
             raise LimitReached("The spending limit for today has been reached.", 3600)
         try:
             yield reservation
+        except Exception as error:
+            if reservation.actual_usd == 0 and _may_have_been_billed(error):
+                reservation.actual_usd = float(hold)
+            raise
         finally:
             actual = reservation.actual_usd
             if not math.isfinite(actual) or actual < 0:
