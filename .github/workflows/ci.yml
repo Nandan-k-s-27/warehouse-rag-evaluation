@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 15
     services:
       db:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
         env: { POSTGRES_DB: answers, POSTGRES_PASSWORD: postgres }
         ports: ["5440:5432"]
         options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d answers" --health-interval 3s --health-retries 20
@@ -73,6 +73,19 @@ jobs:
       - run: uv run answers setup
       - name: Fail if a measure is below the released version
         run: uv run python -m evaluation.gate
+
+  # The gate trusts stored model outputs. Here the real local models are compared with them.
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ANSWERS_CHECK_MODELS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --all-extras
+      - run: uv run pytest -m models
 
   web:
     runs-on: ubuntu-latest

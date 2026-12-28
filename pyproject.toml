@@ -28,6 +28,8 @@ dependencies = [
   "pydantic-settings>=2.16.4,<3",
   "pyyaml>=6.0.5,<7",
   "rich>=15,<16",
+  "spacy>=3.8,<4",
+  "starlette>=1.0,<2",
   "structlog>=26.1.0",
   "tokenizers>=1.0.0,<2",
   "typer>=0.29.5,<0.30",
@@ -90,6 +92,7 @@ pythonpath = ["."]
 xfail_strict = true
 markers = [
   "integration: needs Docker (Postgres with pgvector)",
+  "models: downloads and runs the local models; set ANSWERS_CHECK_MODELS=1",
 ]
 
 [tool.coverage.run]

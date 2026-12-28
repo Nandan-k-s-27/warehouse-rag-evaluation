@@ -15,8 +15,9 @@ class ClaudeError(Exception):
 def build_client() -> anthropic.Anthropic:
     """Reads ANTHROPIC_API_KEY, or the profile that `ant auth login` saved."""
     advice = "run `ant auth login`, or set ANTHROPIC_API_KEY"
+    # The web page and nginx give up after 90 seconds: one call with its retry must end before that.
     try:
-        client = anthropic.Anthropic(timeout=60, max_retries=2)
+        client = anthropic.Anthropic(timeout=40, max_retries=1)
     except anthropic.AnthropicError as error:  # a saved profile that is missing or damaged
         raise ClaudeError(f"the sign-in for Claude cannot be used: {advice}") from error
     if not (client.api_key or client.auth_token or client.credentials):

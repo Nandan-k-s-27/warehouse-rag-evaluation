@@ -4,6 +4,9 @@
 
 ## Verdict: APPROVED WITH RISKS
 
+> This report describes the first round. Section 9 records the follow-up, which replaces sections 6 to 8 where
+> they differ: the database tests and the retrieval gate have since run and passed.
+
 No P0 was found and the four P1 findings are addressed, one of them only partly. **Do not merge before the
 integration tests and the retrieval gate have passed:** Docker was not running, so nothing was tested against a
 real database.
@@ -143,3 +146,29 @@ load at realistic scale; dependency versions against advisory databases.
 2. Run `docker compose up --build` and try the README demo.
 3. Review the diff, especially `routing.py`, then commit.
 4. Decide on R1, and collect real questions to measure over-declining.
+
+## 9. Follow-up
+
+**Retrieval gate.** It had failed since the first release: the BM25 query counted every occurrence as chunk length,
+while the released results had counted distinct words. The measured formula is restored.
+
+| Finding | Result |
+|---|---|
+| A07, R1 | Forecasts, "from March 2026" alone and two measures in one question are declined. |
+| R2 | "(-Pune)", "revenue / store" and "is it ..." no longer give a total. |
+| A11 | Mixed separators (with a word such as "card") and 15-digit cards are found. Numbers joined by `, / |` with no such word still pass, because they look like lists of amounts. |
+| B08 | A paid call that timed out is counted at its reserved amount. |
+| B09 | Claude calls stop after 40 s with one retry. A question that needs two slow calls can still pass 90 s. |
+| B10 | Failed requests are logged as `error`. Needs migration 004 (`answers setup` or `answers migrate`). |
+| B13, B14, B24 | One router warm-up, one audit-log writer, public methods, `spacy` and `starlette` declared. No search for dead code was made. |
+| B16 | A CI job compares the local models with the stored outputs. The gate still does not go through `AnswerService`. |
+| B17, B18 | API docs scripts at exact versions, container images by digest. |
+| B19 | The spaCy vocabulary is renewed after 100,000 words. |
+| B03 | Open. Changing Azure's search depth needs an Azure index to measure the effect. |
+| B06 | Open. Word search needs counts over all visible chunks; no measurement at scale was made. |
+| B20 | Will not fix. Ingestion is all or nothing on purpose: saving part of it would expose a half-updated index. |
+
+**Checks:** ruff, mypy and all tests, including the database tests and the model comparison, pass. The stack was
+built and started with Compose; a metric question, a document question, a forecast and a database outage behaved as
+expected. **Not checked:** this round had no second auditor, and nothing ran against Azure, Claude or Voyage.
+

@@ -1,6 +1,5 @@
 """The one path from a question to an answer. The API, the interface and the evaluation all use it."""
 
-import threading
 import time
 import uuid
 from collections.abc import Iterator, Sequence
@@ -9,20 +8,19 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-import numpy as np
 import psycopg
 import structlog
 from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from answers.answering import Answerer
 from answers.costs import largest_voyage_cost, voyage_cost
 from answers.domain import Answer, Chunk, Citation, Hit, Mode, Status, User
 from answers.guards import IDENTITY_NUMBERS, InputRejected, PersonalDataCheck, clean_question
-from answers.limits import Limits
+from answers.limits import LimitReached, Limits
 from answers.metrics import CATALOG, MetricError, MetricRequest, MetricResult
 from answers.metrics.catalog import run_metric_readonly
-from answers.models.base import Embedder, Reranker
+from answers.models.base import Embedded, Embedder, Reranker
 from answers.retrieval.rerank import rerank
 from answers.retrieval.search import Searcher
 from answers.routing import LocalRouter, Route, Router
@@ -48,10 +46,14 @@ INSERT INTO ops.answer_log (
 """
 
 
+def write_answer_log(pool: ConnectionPool[psycopg.Connection[Any]], row: dict[str, Any]) -> None:
+    """The one place that writes the audit log."""
+    with pool.connection() as connection:
+        connection.execute(_INSERT_ANSWER_LOG, {**row, "latency_ms": Jsonb(row["latency_ms"])})
+
+
 def _is_paid_model(model: object) -> bool:
-    if getattr(model, "is_paid", False):
-        return True
-    return type(model).__module__ == "answers.models.voyage"
+    return bool(getattr(model, "is_paid", False))
 
 
 def _token_totals(usage: dict[str, Any]) -> tuple[int, int]:
@@ -141,7 +143,6 @@ class AnswerService:
         self._max_question_chars = max_question_chars
         self._personal_data = personal_data if personal_data is not None else PersonalDataCheck()
         self._rerank = rerank
-        self._router_lock = threading.Lock()
 
     def ask(
         self,
@@ -166,13 +167,15 @@ class AnswerService:
 
         try:
             route, metric, answer = self._answer(question, user, as_of, pipeline, work)
-        except Exception:
-            if work.cost_usd > 0:
+        except Exception as error:
+            # A limit is not a failure, and a database that is down cannot take the row.
+            unrecordable = isinstance(error, LimitReached | psycopg.Error | PoolTimeout)
+            if work.cost_usd > 0 or not unrecordable:
                 work.latency_ms["total"] = round((time.perf_counter() - started) * 1000, 1)
                 self._record(
                     Outcome(
                         answer_id=str(uuid.uuid4()),
-                        status="refused",
+                        status="refused",  # replaced by "error" in the log
                         text="",
                         route=work.route,
                         citations=(),
@@ -188,6 +191,7 @@ class AnswerService:
                     user,
                     question_id,
                     work.attempted_metric,
+                    logged_status="error",
                 )
             raise
 
@@ -266,6 +270,15 @@ class AnswerService:
         work.model = answer.model
         return route, None, answer
 
+    def count_request(self, user: User) -> None:
+        self._limits.count_request(user.name)
+
+    def check_search(self) -> None:
+        """Raises SearchError if the index cannot be searched with these models."""
+        check = getattr(self._searcher, "check", None)
+        if callable(check):
+            check()
+
     def metric(self, request: MetricRequest, user: User) -> MetricResult:
         return run_metric_readonly(self._pool, request, user.roles)
 
@@ -279,22 +292,16 @@ class AnswerService:
     def _warm_router(self, work: _Work) -> None:
         if not (isinstance(self._router, LocalRouter) and _is_paid_model(self._embedder)):
             return
-        if self._router._metric_vectors is not None:
-            return
-        with self._router_lock:
-            if self._router._metric_vectors is not None:
-                return
-            summaries = [metric.summary for metric in CATALOG.values()]
-            est_tokens = max(1, sum(len(summary) for summary in summaries))
-            with (
-                work.stage("embed"),
-                self._limits.reserve(largest_voyage_cost(self._embedder.model, est_tokens)) as spend,
-            ):
-                embedded = self._embedder.embed_documents(summaries)
-                cost = voyage_cost(self._embedder.model, embedded.tokens)
-                spend.actual_usd = cost
-                work.cost_usd += cost
-                self._router._metric_vectors = np.asarray(embedded.vectors, dtype=np.float32)
+
+        def embed(texts: list[str]) -> Embedded:
+            estimate = largest_voyage_cost(self._embedder.model, max(1, sum(map(len, texts))))
+            with work.stage("embed"), self._limits.reserve(estimate) as spend:
+                embedded = self._embedder.embed_documents(texts)
+                spend.actual_usd = voyage_cost(self._embedder.model, embedded.tokens)
+                work.cost_usd += spend.actual_usd
+            return embedded
+
+        self._router.warm(embed)
 
     def _embed(self, question: str, work: _Work) -> Sequence[float]:
         if work.vector is None:
@@ -359,6 +366,7 @@ class AnswerService:
         user: User,
         question_id: str | None,
         attempted_metric: str | None = None,
+        logged_status: str | None = None,
     ) -> None:
         """Neither the question nor the answer is stored: people type personal data into both."""
         input_tokens, output_tokens = _token_totals(outcome.usage)
@@ -370,7 +378,7 @@ class AnswerService:
             "roles": sorted(user.roles),
             "route": outcome.route,
             "metric": outcome.metric.request.metric if outcome.metric else attempted_metric,
-            "status": outcome.status,
+            "status": logged_status or outcome.status,
             "chunk_ids": [chunk.chunk_id for chunk in outcome.context],
             "model": outcome.model,
             "fallback_used": outcome.fallback_used,
@@ -381,8 +389,7 @@ class AnswerService:
         }
         audit_started = time.perf_counter()
         try:
-            with self._pool.connection() as connection:
-                connection.execute(_INSERT_ANSWER_LOG, {**row, "latency_ms": Jsonb(latency_copy)})
+            write_answer_log(self._pool, row)
         except Exception:  # keep an already-paid answer instead of returning HTTP 500
             log.error(
                 "answer_log_write_failed",

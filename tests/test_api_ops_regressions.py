@@ -172,7 +172,7 @@ def test_not_ready_when_the_searcher_refuses(backend: str) -> None:
     row = types.SimpleNamespace(fetchone=lambda: (1,))
     connection = types.SimpleNamespace(execute=lambda *_: row)
     pool = types.SimpleNamespace(connection=lambda **_: nullcontext(connection))
-    service = _Service(_pool=pool, _searcher=types.SimpleNamespace(check=check))
+    service = _Service(_pool=pool, check_search=check)
     app = api.create_app(_config(search_backend=backend), service)  # type: ignore[arg-type]
     with TestClient(app) as client:
         assert client.get("/readyz").status_code == 503
